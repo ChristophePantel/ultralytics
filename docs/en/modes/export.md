@@ -1,7 +1,7 @@
 ---
 comments: true
-description: Export Ultralytics YOLO26 models to ONNX, TensorRT, CoreML, OpenVINO, LiteRT, and more, with export arguments, INT8/FP16 quantization, and QAT.
-keywords: YOLO26, Model Export, ONNX, TensorRT, CoreML, OpenVINO, Ultralytics, quantization, INT8, Inference, Deployment
+description: Export Ultralytics YOLO26 models to ONNX, TensorRT, CoreML, OpenVINO, LiteRT, and more, with export arguments, INT8/FP16 quantization, QAT, and where exported files are saved.
+keywords: YOLO26, Model Export, export path, ONNX, TensorRT, CoreML, OpenVINO, Ultralytics, quantization, INT8, Inference, Deployment
 ---
 
 # Model Export with Ultralytics YOLO
@@ -80,6 +80,35 @@ Available YOLO26 export formats are in the table below. You can export to any fo
     export YOLO_AUTOINSTALL=False
     ```
 
+## Where Exported Models Are Saved
+
+Export saves the model next to the weights it starts from, under the same name, with the file or folder shown in the **Model** column above; some formats add a precision suffix or a subfolder. For example, `runs/detect/train/weights/best.pt` exports to `runs/detect/train/weights/best.onnx` or `best_openvino_model/` in the same folder. A bare name such as `yolo26n.pt` usually resolves to the current working directory, where it is downloaded if missing (see [how bare model names are found](../usage/settings.md#settings-reference)), so its exports land there too. A model built from a YAML file such as `yolo26n.yaml` also exports to the current working directory. The export log prints the exact path (`saved as '...'`), and `model.export()` returns it.
+
+Export has no argument for an output folder. To save elsewhere, move the exported file after export, or copy the weights into the target folder and export from there:
+
+!!! example
+
+    === "Python"
+
+        ```python
+        import shutil
+        from pathlib import Path
+
+        from ultralytics import YOLO
+
+        model = YOLO("path/to/best.pt")
+        path = model.export(format="onnx")  # returns 'path/to/best.onnx'
+        Path("deploy").mkdir(exist_ok=True)
+        shutil.move(path, "deploy/best.onnx")
+        ```
+
+    === "CLI"
+
+        ```bash
+        mkdir -p deploy && cp path/to/best.pt deploy/
+        yolo export model=deploy/best.pt format=onnx # saves deploy/best.onnx
+        ```
+
 ## Quantization Options
 
 Use the `quantize` argument to request the export precision. String values are case-insensitive, and Ultralytics canonicalizes accepted aliases before export:
@@ -114,10 +143,10 @@ Not every export format supports every precision. Explicit `quantize` requests e
 | NCNN          | ✅                | ✅                | ❌         | ❌                | Mobile/embedded runtime format.                                                                                                                                                                                                                         |
 | IMX500        | ❌                | ❌                | ✅ auto    | ❌                | IMX500 requires quantization; INT8 is auto-enabled when unset.                                                                                                                                                                                          |
 | RKNN          | ❌                | ✅ chip-dependent | ✅         | ❌                | RK3588/RK3576/RK3566/RK3568/RK3562/RK2118/RV1126B support FP16 or INT8; RV1103/RV1106 variants are INT8-only.                                                                                                                                           |
-| ExecuTorch    | ✅                | ❌                | ✅         | ❌                | Static INT8 (`8`) uses calibration data and keeps the detect, segment, pose, and OBB head in FP32.                                                                                                                                                      |
+| ExecuTorch    | ✅                | ✅                | ✅         | ❌                | Static INT8 (`8`) uses calibration data and keeps the detect, segment, pose, and OBB head in FP32. FP16 (`16`) and INT8 need `executorch>=1.6.0`.                                                                                                       |
 | Axelera       | ❌                | ❌                | ✅ auto    | ❌                | Axelera export requires INT8; it is auto-enabled when unset.                                                                                                                                                                                            |
 | DEEPX         | ❌                | ❌                | ✅ auto    | ❌                | DEEPX export requires INT8; it is auto-enabled when unset.                                                                                                                                                                                              |
-| Qualcomm QNN  | ❌                | ❌                | ❌         | ✅ auto           | QNN HTP export is fixed to INT8 weights with 16-bit activations.                                                                                                                                                                                        |
+| Qualcomm QNN  | ❌                | ✅                | ❌         | ✅ auto           | FP16 (`16`) keeps the float graph and the HTP runs it at FP16 precision; unset auto-enables the default W8A16 export (INT8 weights, 16-bit activations).                                                                                                |
 | Hailo         | ❌                | ❌                | ✅ auto    | ❌                | Hailo export requires INT8; it is auto-enabled when unset.                                                                                                                                                                                              |
 | Huawei Ascend | ❌                | ✅ auto           | ❌         | ❌                | Ascend AI Core convolutions accept only FP16/INT8 inputs, so ATC compiles FP16; it is auto-enabled when unset.                                                                                                                                          |
 | AMD Xilinx    | ❌                | ❌                | ✅ auto    | ❌                | AMD Xilinx export requires Vitis AI INT8 (`VINT8`); it is auto-enabled when unset.                                                                                                                                                                      |
