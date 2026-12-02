@@ -2,8 +2,8 @@
 plans: [free, pro, enterprise]
 title: Dataset Management
 comments: true
-description: Upload, browse, version, and export computer vision datasets in Ultralytics Platform, with YOLO, COCO, NDJSON, and video import and automatic statistics.
-keywords: Ultralytics Platform, datasets, dataset management, dataset versioning, YOLO, data upload, training data, computer vision, machine learning
+description: Upload, browse, split, version, and export computer vision datasets in Ultralytics Platform, with YOLO, COCO, NDJSON, and video import and automatic statistics.
+keywords: Ultralytics Platform, datasets, dataset management, dataset versioning, train val test split, split redistribution, YOLO, data upload, training data, computer vision, machine learning
 ---
 
 # Datasets
@@ -288,7 +288,7 @@ Depth datasets can only be created from **Upload** or **URL**; the **Cloud** and
 
 #### Before the Upload Starts
 
-Platform validates your files in the browser before uploading anything, so common problems surface immediately rather than after a long transfer. Archives are checked for corruption, emptiness, password protection, and YAML syntax errors, and oversized files are listed by name. A ZIP cut short by an interrupted download or copy has no end-of-archive record, so it stops with **Unable to read ZIP file** before any bytes upload; download or copy it again. URL imports can't be checked in the browser, so an incomplete ZIP at a link fails during processing with **Unable to read this archive**.
+Platform validates your files in the browser before uploading anything, so common problems surface immediately rather than after a long transfer. Archives are checked for corruption, emptiness, password protection, and YAML syntax errors, and oversized files are listed by name. A ZIP cut short by an interrupted download or copy has no end-of-archive record, so it stops with **Unable to read ZIP file** before any bytes upload; download or copy it again. URL imports can't be checked in the browser, so an incomplete ZIP at a link fails during processing with **Unable to read this archive**. An archive with no supported images or NDJSON records, such as an export that holds only annotation files, fails during processing with **No images found after extraction**: a new dataset is marked failed, and an existing dataset keeps its images.
 
 When a ZIP archive declares class names and your dataset already has classes, the `Map classes` dialog lists one row per incoming class. Map each one to an existing class or create a new class, or clear its **Include** checkbox to skip it. Matching names (ignoring case, except for one- and two-character names) are preselected, and the annotations of skipped classes are not imported.
 
@@ -797,7 +797,11 @@ The dialog provides three ways to set your target split ratios:
 | **Type** | Edit the percentage input for any split (the other two splits auto-rebalance proportionally) |
 | **Auto** | One-click to instantly set an 80/20 train/validation split with the test split set to 0%     |
 
-A live preview shows exactly how many images will land in each split before you apply.
+A live preview shows how many images will land in each split before you apply.
+
+!!! note "Class balance and duplicate images"
+
+    Redistribution shuffles all images together, so it does not keep each class's share the same across splits, and a rare class can end up with few or no validation images. For an imbalanced classification dataset, split each class locally with [`split_classify_dataset`](../../reference/data/split.md#ultralytics.data.split.split_classify_dataset), which splits every class folder at the same ratio, then upload the `train/` and `val/` folders in a [classification layout](#preparing-your-dataset). Redistribution also deletes all but one copy of an image that appears in more than one split, along with those copies' annotations, so the final counts can be lower than the preview.
 
 !!! tip "Quick 80/20 Split"
 
