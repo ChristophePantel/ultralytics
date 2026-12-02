@@ -48,6 +48,7 @@ from ultralytics.data.utils import check_cls_dataset, check_det_dataset, convert
 from ultralytics.nn.autobackend import AutoBackend
 from ultralytics.utils import LOCAL_RANK, LOGGER, RANK, TQDM, callbacks, colorstr, emojis
 from ultralytics.utils.checks import check_imgsz
+from ultralytics.utils.metrics import _match_iou
 from ultralytics.utils.ops import Profile, linear_sum_assignment
 from ultralytics.utils.torch_utils import (
     attempt_compile,
@@ -425,47 +426,65 @@ class BaseValidator:
             (torch.Tensor): Boolean correct tensor of shape (N, T) for T IoU thresholds (10 by default).
             DONE (CP/IRIT): Indicates if the prediction is correct (both the class and the bounding box) for a given IoU thresholds
         """
+
+    # (CP/IRIT) start oldies
         # Dx10 matrix, where D - detections, 10 - IoU thresholds
         # TODO (CP/IRIT): use an integer instead of a boolean (ground truth number or -1 for background
-        correct = np.zeros((pred_classes.shape[0], self.iouv.shape[0])).astype(bool)
+        # correct = np.zeros((pred_classes.shape[0], self.iouv.shape[0])).astype(bool)
+    # (CP/IRIT) end oldies
+
         # LxD matrix where L - labels (rows), D - detections (columns)
+
+    # (CP/IRIT) start oldies
         # TODO (CP/IRIT): Replace with multiclass comparaison using bce between true scores and predicted scores.
         # TODO (CP/IRIT): Replace with class vectors instead of simple class
         # Has the ground truth class been correctly predicted ?
         # TODO (CP/IRIT): Must integrate the class compatibility threshold
-        if self.use_km_metrics:
-            compatibility_matrix_tensor = torch.from_numpy(compatibility_matrix).to(pred_classes.device)
-            distances = compatibility_matrix_tensor[pred_classes.int(),true_classes[:, None].int()]
-            (values,indices) = torch.min(distances,0)
-            correct_class = distances <= compatibility_threshold
-        else:
-            correct_class = true_classes[:, None] == pred_classes
+        # if self.use_km_metrics:
+        #    compatibility_matrix_tensor = torch.from_numpy(compatibility_matrix).to(pred_classes.device)
+        #    distances = compatibility_matrix_tensor[pred_classes.int(),true_classes[:, None].int()]
+        #    (values,indices) = torch.min(distances,0)
+        #    correct_class = distances <= compatibility_threshold
+        # else:
+        #    correct_class = true_classes[:, None] == pred_classes
         # Only keeps the IoU of correct classes (set the incorrect ones to 0)
-        iou = iou * correct_class  # zero out the wrong classes
-        iou = iou.cpu().numpy()
+        # iou = iou * correct_class  # zero out the wrong classes
+        # iou = iou.cpu().numpy()
+    # (CP/IRIT) end oldies
+        iou = (iou * (true_classes[:, None] == pred_classes)).cpu().numpy()
         thresholds = self.iouv.cpu().numpy()
-        if use_scipy:
+    # (CP/IRIT) start oldies
+        # if use_scipy:
             # Iterates over IoU thresholds
-            for i, threshold in enumerate(thresholds):
-                cost_matrix = iou * (iou >= threshold)
-                if cost_matrix.any():
-                    labels_idx, detections_idx = linear_sum_assignment(-cost_matrix)  # negate to maximize IoU
-                    valid = cost_matrix[labels_idx, detections_idx] > 0
-                    if valid.any():
-                        if self.use_km_metrics:
-                            # sets the values to the ground truth class (and keeps -1 when the class is incorrect or the predicted bounding box does not fit the ground truth bounding box
-                            correct[detections_idx[valid], i] = labels_idx[valid]
-                        else:
-                            correct[detections_idx[valid], i] = True
-        else:
+        #    for i, threshold in enumerate(thresholds):
+        #        cost_matrix = iou * (iou >= threshold)
+        #        if cost_matrix.any():
+        #            labels_idx, detections_idx = linear_sum_assignment(-cost_matrix)  # negate to maximize IoU
+        #            valid = cost_matrix[labels_idx, detections_idx] > 0
+        #            if valid.any():
+        #                if self.use_km_metrics:
+        #                    # sets the values to the ground truth class (and keeps -1 when the class is incorrect or the predicted bounding box does not fit the ground truth bounding box
+        #                    correct[detections_idx[valid], i] = labels_idx[valid]
+        #                else:
+        #                    correct[detections_idx[valid], i] = True
+        # else:
             # TODO (CP/IRIT): Check that code with respect to previous versions.
             # if self.use_km_metrics:
-            matched = np.zeros((iou.shape[0], len(thresholds)), dtype=bool)  # targets claimed at each threshold
-            for j in np.flatnonzero((iou >= thresholds.min()).any(0)):  # detections in descending confidence order
-                available = np.where(matched, 0, iou[:, j, None])  # IoU with each unclaimed target per threshold
-                k = available.argmax(0)  # best unclaimed target per threshold
-                correct[j] = available[k, range(len(thresholds))] >= thresholds
-                matched[k, range(len(thresholds))] |= correct[j]
+        #    matched = np.zeros((iou.shape[0], len(thresholds)), dtype=bool)  # targets claimed at each threshold
+        #    for j in np.flatnonzero((iou >= thresholds.min()).any(0)):  # detections in descending confidence order
+        #        available = np.where(matched, 0, iou[:, j, None])  # IoU with each unclaimed target per threshold
+        #        k = available.argmax(0)  # best unclaimed target per threshold
+        #        correct[j] = available[k, range(len(thresholds))] >= thresholds
+        #        matched[k, range(len(thresholds))] |= correct[j]
+    # (CP/IRIT) end oldies
+        if not use_scipy:
+            return torch.from_numpy(_match_iou(iou, thresholds))
+        correct = np.zeros((len(pred_classes), len(thresholds)), dtype=bool)
+        for i, threshold in enumerate(thresholds):
+            cost_matrix = iou * (iou >= threshold)
+            if cost_matrix.any():
+                labels_idx, detections_idx = linear_sum_assignment(-cost_matrix)  # negate to maximize IoU
+                correct[detections_idx, i] = cost_matrix[labels_idx, detections_idx] > 0
         return torch.from_numpy(correct)
 
     @smart_inference_mode(False)
