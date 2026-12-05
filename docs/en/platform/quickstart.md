@@ -41,7 +41,7 @@ sent to that address. A Google or GitHub sign-up needs an email address the prov
 reports yours as unverified, Platform creates no account and asks you to verify the email with that provider, for
 example in your GitHub email settings, then try again.
 
-![Ultralytics Platform Signup](https://cdn.ul.run/i/1683ea5d0337eeb6e9099ac434afaedb.avif)<!-- screenshot -->
+![Ultralytics Platform Signup](https://cdn.ul.run/i/78fd3bfc76b20c0ee7343cfdad0c2c7a.avif)<!-- screenshot -->
 
 ### Region Selection
 
@@ -299,7 +299,7 @@ After training completes, test your model directly in the browser:
 2. Upload an image, drag and drop, capture one from your webcam, or click an example image (auto-inference on drop)
 3. View task-appropriate prediction overlays, per-stage timings (preprocess, inference, postprocess, network), and the raw JSON response
 
-![Ultralytics Platform Predict Tab With Bounding Boxes](https://cdn.ul.run/i/a3f37122dbd08b1e2b7c79722656745d.avif)<!-- screenshot -->
+![Ultralytics Platform Model Predict Tab With Detections Overlay](https://cdn.ul.run/i/453e43098a80567abbd059750bdd7836.avif)<!-- screenshot -->
 
 Adjust inference parameters:
 
