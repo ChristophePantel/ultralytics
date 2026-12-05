@@ -108,7 +108,7 @@ class DetectionValidator(BaseValidator):
         """
         batch = self.preprocess_targets(batch)
         batch["img"] = batch["img"].to(self.device, non_blocking=self.device.type not in {"cpu", "mps"})
-        batch["img"] = (batch["img"].half() if self.args.quantize == 16 else batch["img"].float()) / 255
+        batch["img"] = (batch["img"].half() if self.args.quantize == 16 else batch["img"].float()).div_(255)
         return batch
 
     def init_metrics(self, model: torch.nn.Module) -> None:
@@ -614,7 +614,7 @@ class DetectionValidator(BaseValidator):
                         inter = _box_intersection(ops.ltwh2xyxy(g), ops.ltwh2xyxy(d))
                         iou = self._coco_iou(inter, g[:, 2:].prod(1), d[:, 2:].prod(1), crowd[gt])
                     else:
-                        iou = self._coco_task_overlap(anns, predn, idx, crowd[gt])
+                        iou = self._coco_task_overlap(anns, predn, idx, crowd[gt], records)
                     matches[idx] = _match_iou(iou, thresholds, ignore[gt], crowd[gt])
                 else:
                     matches[idx] = 0
@@ -668,7 +668,7 @@ class DetectionValidator(BaseValidator):
                 for _ in range(count)
             ]
         else:
-            pred_json = self.jdict if self.training else self.save_dir / "predictions.json"
+            pred_json = [dict(x) for x in self.jdict]  # faster-coco-eval adds keys to the records it loads
         suffix = [prefix for prefix, _, _ in self.metrics._ap_metrics()]
         iou_types = [{"Box": "bbox", "Mask": "segm", "Pose": "keypoints"}[name] for name in suffix]
         return self.coco_evaluate(stats, pred_json, self.gdict or self._annotation_file, iou_types, suffix)

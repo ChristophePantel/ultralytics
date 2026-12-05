@@ -306,7 +306,7 @@ These are December 2026 results from the [VLM Leaderboard](https://www.ultralyti
 
 - **Accuracy:** Ultralytics VLM1 4B and Ultralytics VLM1 2B are the most accurate models Platform hosts. Ultralytics VLM1 4B scores about 12 mAP<sub>50</sub> points above the next hosted model.
 - **Speed:** both answer in under half a second per image at the median. Every paid provider model that scores higher than Ultralytics VLM1 4B takes 2 to 24 seconds.
-- **Cost:** both are free for a limited time. [Batch Annotation](#batch-annotation) runs and [`POST /v1/predict`](../api/index.md#run-an-annotation-model) requests, which other hosted models bill to your credits, cost nothing with either model.
+- **Cost:** both are free for a limited time. [Batch Annotation](#batch-annotation) runs, [`POST /v1/predict`](../api/index.md#run-an-annotation-model) requests, and API-key calls to [`POST /v1/images/{imageId}/predict`](../api/index.md#auto-annotate-image), which other hosted models bill to your credits, cost nothing with either model.
 
 Use Ultralytics VLM1 on any detection dataset with 1–200 classes:
 
@@ -467,7 +467,7 @@ Batch Annotation runs one model — a YOLO model, on detection datasets with 1�
 
 ![Ultralytics Platform Datasets Batch Annotation Dialog Sample Previews](https://cdn.ul.run/i/70bf6646833b2117ffafb8e57eecd9f5.avif)<!-- screenshot -->
 
-By default only unlabeled images are annotated, and existing labels are never changed. A run needs dataset classes. For a YOLO model, if the model's classes differ from the dataset's, a **Map classes** step maps each model class to a dataset class or skips it, and on a dataset without classes it creates them — the run starts only after the classes exist. Starting a run saves a [dataset version](datasets.md#versions-tab) first, so you can restore the dataset if you don't like the result.
+By default only unlabeled images are annotated, and existing labels are never changed. A run needs dataset classes. For a YOLO model, if the model's classes differ from the dataset's, a **Map classes** step maps each model class to a dataset class or skips it, and on a dataset without classes it creates them — the run starts only after the classes exist. On a Platform-hosted dataset, turn on **Save version before annotating** to keep a restorable [dataset version](datasets.md#versions-tab). The switch is off by default.
 
 The dataset page shows the run's progress, and **Stop** keeps and bills the images processed so far. When the run finishes, a summary shows the images processed and the annotations and classes added. If a paid provider refuses or rate-limits your key on three images in a row, the run stops early and reports how many images were not attempted.
 
@@ -719,11 +719,31 @@ SAM smart annotation is available for **detect**, **segment**, **semantic**, and
 
 ### Can I annotate a whole dataset at once?
 
-Yes. Use [Batch Annotation](#batch-annotation) from **More actions > Batch Annotation** on the dataset page. It runs one model over the dataset: an official YOLO model, one of your own trained or uploaded models from `My Models`, or, on detection datasets with 1–200 classes, a class-prompted model such as SAM 3.1 Text that detects your class names. By default it annotates only unlabeled images, existing labels are kept, and a dataset version is saved first so you can restore it. It costs $1.00 per 1,000 images processed (minimum $0.01), or nothing with Ultralytics VLM1 2B or Ultralytics VLM1 4B while they are free, and paid provider models are also billed by the provider. Batch Annotation works on Platform-hosted datasets with up to three image channels and is not available for depth. To find objects like ones you've already drawn, use [**Annotate similar**](#annotate-similar-objects-with-visual-prompts) and click **Annotate all**.
+Yes. Use [Batch Annotation](#batch-annotation) from **More actions > Batch Annotation** on the dataset page. It runs one model over the dataset: an official YOLO model, one of your own trained or uploaded models from `My Models`, or, on detection datasets with 1–200 classes, a class-prompted model such as SAM 3.1 Text that detects your class names. By default it annotates only unlabeled images and keeps existing labels. Turn on **Save version before annotating** if you want a recovery point on a Platform-hosted dataset. It costs $1.00 per 1,000 images processed (minimum $0.01), or nothing with Ultralytics VLM1 2B or Ultralytics VLM1 4B while they are free, and paid provider models are also billed by the provider. Batch Annotation works on Platform-hosted datasets with up to three image channels and is not available for depth. To find objects like ones you've already drawn, use [**Annotate similar**](#annotate-similar-objects-with-visual-prompts) and click **Annotate all**.
 
 ### What is Ultralytics VLM1?
 
 [Ultralytics VLM1](#ultralytics-vlm1) is Ultralytics' own vision-language model for auto-annotation on Ultralytics Platform, in two sizes: Ultralytics VLM1 4B and Ultralytics VLM1 2B. It detects the classes you name on detection datasets with 1–200 classes, with no training and no provider key, in the editor, in Batch Annotation, and through `POST /v1/predict`. On the [VLM Leaderboard](https://www.ultralytics.com/benchmarks/vlm) both sizes are the most accurate models Platform hosts, and both are free for a limited time.
+
+### Can I download Ultralytics VLM1 or run it offline?
+
+No. Ultralytics VLM1 runs only on Ultralytics Platform's GPUs: it has no downloadable weights and can't run offline, on a device, or on [On Premise](../integrations/on-premise.md) datasets, whose images never leave your computer. To get a model that runs offline or on the edge, label your images with Ultralytics VLM1 on Platform, [train a YOLO model](../train/cloud-training.md) on the labeled dataset, and [export it](../train/models.md#export-model) to the format your device runs.
+
+### How do I change what Ultralytics VLM1 finds?
+
+Change your class names. Ultralytics VLM1 has no prompt or description field: it detects the dataset's class names, so [rename a class](#editing-classes) to [how you would describe the object](#ultralytics-vlm1) and predict again. To find a new kind of object, [add a class](#creating-classes) first. With [`POST /v1/predict`](../api/index.md#run-an-annotation-model), change the `classes` you send.
+
+### What is the difference between Ultralytics VLM1 2B and 4B?
+
+Ultralytics VLM1 4B is the more accurate size, and Ultralytics VLM1 2B is the faster one and the default on detection datasets in the editor (up to 200 classes) and Batch Annotation; the [Ultralytics VLM1 table](#ultralytics-vlm1) gives their benchmark accuracy and speed. Both are free for a limited time and take the same class names. Pick **Ultralytics VLM1 4B** in the model picker, or send `model=vlm-4b` to the API, when accuracy matters more than throughput.
+
+### Can Ultralytics VLM1 label polygons or segmentation datasets?
+
+No. Ultralytics VLM1 draws boxes and annotates detection datasets only. To label polygons with AI, use [SAM smart annotation](#sam-smart-annotation) by clicking objects, or a pretrained or your own segmentation model with [YOLO Smart Annotation](#yolo-smart-annotation) and [Batch Annotation](#batch-annotation).
+
+### Can I fine-tune Ultralytics VLM1?
+
+No. Platform doesn't train or fine-tune Ultralytics VLM1. To improve what it finds, [rename your classes](#how-do-i-change-what-ultralytics-vlm1-finds) to how you would describe the objects. For a model tuned to your domain, correct its labels and [train a YOLO model](../train/cloud-training.md) on the dataset.
 
 ### Can I auto-annotate images with GPT, Claude, or Gemini models?
 
@@ -743,4 +763,4 @@ Click the template picker dropdown in the annotation toolbar. Select any built-i
 
 ### Can I copy annotations between images?
 
-Yes. Select one or more annotations, press `Cmd/Ctrl+C` to copy (or `Cmd/Ctrl+X` to cut), navigate to another image with the arrow keys or thumbnail strip, and press `Cmd/Ctrl+V` to paste. The clipboard persists while the fullscreen editor stays open.
+Yes. Select one or more annotations, press `Cmd/Ctrl+C` to copy (or `Cmd/Ctrl+X` to cut), navigate to another image with the arrow keys or thumbnail strip, and press `Cmd/Ctrl+V` to paste. Annotations pasted onto another image keep their exact position, such as a mask on the next video frame, while a paste onto the image they came from is offset by 20 pixels. The clipboard persists while the fullscreen editor stays open.

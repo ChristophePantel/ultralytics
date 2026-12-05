@@ -172,23 +172,25 @@ Most resources are addressed by the same human-readable names that appear in Pla
 
 ## Rate Limits
 
-The API enforces sliding-window limits per API key. Each route falls into one category, and each category
-has an independent counter, so 20 predict requests do not consume your default allowance.
+The API enforces sliding-window limits per account: all of an account's API keys share one budget. Each route falls
+into one category, and each category has an independent counter, so 100 predict requests do not consume your default
+allowance.
 
 | Category       | Limit            | Applies To                                                                                                                                                      |
 | -------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Default**    | 100 requests/min | Every route not listed below                                                                                                                                    |
 | **Training**   | 10 requests/min  | `POST /v1/training/start`                                                                                                                                       |
 | **Upload**     | 10 requests/min  | Signed upload URLs, upload completion, and dataset ingest                                                                                                       |
-| **Predict**    | 20 requests/min  | Model and deployment inference through Platform API routes                                                                                                      |
+| **Predict**    | 300 requests/min | `POST /v1/predict`, model and deployment inference, and `POST /v1/images/{imageId}/predict`                                                                     |
 | **Export**     | 20 requests/min  | Listing and creating model exports, and creating or updating dataset versions; reading a dataset export (`GET`) and a single model export use the default limit |
 | **Download**   | 30 requests/min  | Model file downloads                                                                                                                                            |
 | **Mutation**   | 10 requests/min  | Listing API keys, listing or connecting cloud storage integrations, discovering storage locations, and deployment updates (`PATCH`)                             |
 | **Hydrate**    | 20 requests/min  | `POST /v1/datasets/{owner}/{dataset}/images` (fetching a selected set of images) and `GET /v1/images/{imageId}/similar`                                         |
 | **Clustering** | 10 requests/min  | `GET /v1/datasets/{owner}/{dataset}/images/clustering` and `GET /v1/models/{owner}/{project}/{model}/similar-images`                                            |
 
-Browser-only Platform routes, such as billing checkout and team management, have their own limits that do not apply to
-API-key traffic.
+Anonymous inference on a public model is limited to 100 requests/min per IP address; add an API key to use your
+account's predict limit. Browser-only Platform routes, such as billing checkout and team management, have their own
+limits that do not apply to API-key traffic.
 
 When throttled, the API returns `429` with both headers and a JSON body:
 
@@ -199,7 +201,7 @@ X-RateLimit-Reset: 2026-02-21T12:34:56.000Z
 
 ```json
 {
-    "error": "Rate limit exceeded, wait 12s",
+    "error": "Rate limit of 100/min exceeded, wait 12s",
     "retryAfter": 12,
     "resetAt": "2026-02-21T12:34:56.000Z"
 }
@@ -251,7 +253,7 @@ Every error response is a JSON object with an `error` message:
 | `202`       | Accepted, work continues asynchronously                                                            |
 | `400`       | Invalid path, query, or request body                                                               |
 | `401`       | Missing or invalid authentication                                                                  |
-| `402`       | Insufficient credits (training)                                                                    |
+| `402`       | Insufficient credits (training, deployments, annotation models, or Batch Annotation)               |
 | `403`       | Insufficient permissions, plan, or quota                                                           |
 | `404`       | Resource not found                                                                                 |
 | `409`       | Conflict with current state (duplicate name, job in flight)                                        |
@@ -1137,6 +1139,12 @@ POST /v1/images/{imageId}/predict
 Runs the model on the image and returns predicted annotations. It does not save them — write the results back with
 `PATCH /v1/images/{imageId}` when you are happy with them.
 
+With an API key, a class-prompted model is billed as on [`POST /v1/predict`](#run-an-annotation-model): each successful
+image is charged to the credit balance of the workspace that owns the dataset, including when a team member calls it
+with a personal key, except with `vlm-2b` and `vlm-4b`, which are free for a limited time. Without credits a billed
+model returns `402`. YOLO models and [Smart annotation](../data/annotation.md#smart-annotation) in the editor are not
+billed.
+
 | Field              | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ------------------ | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `modelId`          | string | Yes      | Fully qualified model URI, `ul://{owner}/{project}/{model}`, or a class-prompted model ID for a detection dataset with 1–200 classes (`yoloe26x` with `visualPrompts` also takes segment and OBB datasets): a hosted model (`vlm-2b`, `vlm-4b`, `gemma`, `nemotron`, `moondream`, `wevisone`, `lens`, `florence2`, `owlv2`, `yoloe26x`, `sam3`, `sam3.1`, `groundingdino`) or a paid provider model ID from the `modelId` enum in [`openapi.json`](https://platform.ultralytics.com/openapi.json) |
@@ -1654,8 +1662,11 @@ key.
 | `normalize` | boolean | Return box coordinates from 0 to 1 instead of pixels           |
 
 The `model` enum in [`openapi.json`](https://platform.ultralytics.com/openapi.json) lists every accepted ID. Other
-fields, including `conf`, `iou` and `imgsz`, are rejected with `400`. Without credits a billed model returns `402`, and a
-paid provider model without a saved provider key, or with one the provider refuses, returns `422`.
+fields, including `conf`, `iou` and `imgsz`, are rejected with `400`. Keep the request under 4.5 MB, one image and its
+fields: a larger request returns `413`, and an image that can't be read returns `422`. Without credits a billed model
+returns `402`, and a paid provider model without a saved provider key, or with one the provider refuses, returns `422`.
+`503` means the prediction service or the model's provider is unavailable, or the model did not finish within about two
+minutes, so retry in a minute.
 
 === "cURL"
 
@@ -2281,7 +2292,7 @@ GET /v1/trash
 | --------- | ------ | --------------------------------------------------------------------------------------------- |
 | `type`    | string | `all` (default), `project`, `dataset`, or `model`                                             |
 | `page`    | int    | Page number (default: 1)                                                                      |
-| `limit`   | int    | Items per page (default: 50, max: 200)                                                        |
+| `limit`   | int    | Items per page (default: 50, max: 200); `0` returns every item on one page                    |
 | `id`      | string | With `type` `project` or `model`, preview the models and deployments that deleting it affects |
 
 The response includes `items` (each with `daysRemaining`), `total`, `page`, `limit`, `totalPages`, and a `summary`
@@ -2544,7 +2555,7 @@ unavailable until the same storage account is reconnected. Requires workspace ad
 
 ## Dataset Import API
 
-Import datasets from third-party services. See the [Roboflow](../integrations/roboflow.md) and [Label Studio](../integrations/label-studio.md) integrations.
+Import datasets from third-party services. See the [Roboflow](../integrations/roboflow.md), [Label Studio](../integrations/label-studio.md), and [CVAT](../integrations/cvat.md) integrations.
 
 ### Preview a Roboflow Import
 
@@ -2632,6 +2643,47 @@ is read again from each project's labeling config, so it can't be chosen in the 
 
 **Response (`201`):** `imported`, `failed`, and `skipped` arrays. Imports require storage headroom; each project gets
 an equal share of it, capped by your plan's per-import size limit.
+
+### Preview a CVAT Import
+
+```http
+POST /v1/integrations/cvat/preview
+```
+
+**Python SDK:** `client.datasets.preview_cvat(api_key=...)`
+
+Lists the projects and standalone tasks in the connected CVAT Online account as an import plan: `newDatasets` and
+`importedDatasets` (each with `projectId`, `projectName`, the forecast `task`, and `imageCount`), `unsupportedCount` for
+projects and tasks whose labels can't be imported, and your `storage`. Each `projectId` is `project:<id>` or
+`task:<id>`, because CVAT numbers projects and tasks separately. `apiKey` is an optional CVAT access token: without it
+the workspace's saved token is used, and without either the request returns `409`. Only the workspace owner can send a
+token, which is saved for the workspace once it lists projects; anyone else who sends one gets `403`.
+
+```json
+{
+    "apiKey": "CVAT_ACCESS_TOKEN"
+}
+```
+
+### Import from CVAT
+
+```http
+POST /v1/integrations/cvat/import
+```
+
+**Python SDK:** `client.datasets.import_cvat(project_ids=...)`
+
+Queues one dataset import for each of up to 500 CVAT projects or standalone tasks, using the workspace's saved token.
+The task is read again from each one's labels, so it can't be chosen in the request.
+
+```json
+{
+    "projectIds": ["project:12", "task:5"]
+}
+```
+
+**Response (`201`):** `imported`, `failed`, and `skipped` arrays. Imports require storage headroom; each project or task
+gets an equal share of it, capped by your plan's per-import size limit.
 
 ---
 
