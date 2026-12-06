@@ -8,9 +8,10 @@ import torch.nn as nn
 
 import numpy as np
 
-from ultralytics.utils import LOGGER, PREDICT_IOU
+from ultralytics.utils import LOGGER, PREDICT_IOU, PREDICT_MAX_DET
 from ultralytics.utils.metrics import batch_probiou, box_iou
 from ultralytics.utils.ops import xywh2xyxy
+from ultralytics.utils.torch_utils import TORCH_1_13
 
 from ultralytics.utils.km import scores_fuzzy_equiv, scores_bce
 
@@ -21,7 +22,7 @@ def non_max_suppression(
     classes=None,
     agnostic: bool = False,
     multi_label: bool = False,
-    max_det: int = 300,
+    max_det: int = PREDICT_MAX_DET,
     nc: int = 0,  # number of classes (optional)
     max_time_img: float = 0.05,
     max_nms: int = 30000,
@@ -90,16 +91,16 @@ def non_max_suppression(
    
     # (CP/IRIT) prediction.shape[-1]: anchor point number
     if prediction.shape[-1] == 6 or end2end:  # end-to-end model (BNC, i.e. 1,300,6) / only 6 anchor points
-        output, keepi = [], []
-        for pred in prediction:
-            # (CP/IRIT): Confidence over threshold
-            mask = pred[:, 4] > conf_thres
-            if classes is not None:
-                mask &= (pred[:, 5:6] == classes).any(1)
-            idx = mask.nonzero(as_tuple=False).view(-1)[:max_det] # apply max_det after classes filter
-            output.append(pred[idx].float())  # half backend outputs: match the float32 rows the NMS branch returns
-            keepi.append(idx)
-        return (output, keepi) if return_idxs else output
+        # (CP/IRIT): Confidence over threshold
+        mask = prediction[..., 4] > conf_thres
+        if classes is not None:
+            mask &= (prediction[..., 5:6] == classes).any(-1)
+        mask &= mask.cumsum(1) <= max_det  # limit before gathering, so results retain only the rows they return
+        b, idx = mask.nonzero(as_tuple=True)  # one device sync for the whole batch
+        counts = [len(b)] if len(mask) == 1 else mask.sum(1).tolist()
+        # half backend outputs: match the float32 rows the NMS branch returns
+        output = list(prediction[b, idx].float().split(counts))
+        return (output, list(idx.split(counts))) if return_idxs else output
 
     bs = prediction.shape[0]  # batch size (BCN, i.e. 1,84,6300)
     # TODO (CP/IRIT): Why is nc set to the prediction number of classes when it is 0 (for example, detection case) ?
@@ -146,6 +147,26 @@ def non_max_suppression(
 
     # shape(1,6300,84) a.k.a (1,features,anchor points) -> (1,anchor points, features)
     prediction = prediction.transpose(-1, -2)  # shape(1,84,6300) to shape(1,6300,84)
+
+    if bs > 1 and not (rotated or multi_label) and xc.is_cuda and TORCH_1_13 and "torchvision" in sys.modules:
+        b, a = xc.nonzero(as_tuple=True)  # image and anchor index of every candidate in the batch
+        if len(b) <= min(max_nms, 8192):  # one NMS call for the whole batch, bounded by its suppression-mask memory
+            import torchvision
+
+            box, cls, mask = prediction[b, a].split((4, nc, extra), 1)
+            conf, j = cls.max(1, keepdim=True)
+            x = torch.cat((xywh2xyxy(box), conf, j.float(), mask), 1)
+            if classes is not None:
+                filt = (x[:, 5:6] == classes).any(1)
+                x, b, a = x[filt], b[filt], a[filt]
+            # The class offsets of the loop below, then one row offset per image that float64 adds without rounding
+            boxes = (x[:, :4] + x[:, 5:6] * (0 if agnostic else max_wh)).double()
+            boxes[:, 1::2] += (b * ((nc + 1) * max_wh))[:, None]
+            i = torchvision.ops.nms(boxes, x[:, 4].double(), iou_thres)
+            i = i[b[i].argsort(stable=True)]  # group by image, each still in descending confidence order
+            counts = torch.bincount(b[i], minlength=bs).tolist()
+            output = [v[:max_det] for v in x[i].split(counts)]
+            return (output, [v[:max_det] for v in a[i].split(counts)]) if return_idxs else output
 
     t = time.time()
     # 6 = bounding box & class & confidence
