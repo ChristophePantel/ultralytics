@@ -112,6 +112,8 @@ def merge_tiles(
                 weights[y1:y2, x1:x2].add_(weight)
         return {key: output if discrete else output / weights}
 
+    import torchvision  # noqa (import here triggers torchvision NMS use in nms.py, every tiled image runs it)
+
     boxes = torch.cat([p["bboxes"] for p in predictions]).float()
     rotated = boxes.shape[1] == 5
     regions = boxes.new_tensor(windows)
@@ -236,6 +238,8 @@ def scale_boxes(
         (torch.Tensor | np.ndarray): Rescaled bounding boxes in the same format as input, clipped to img0_shape for xyxy
             boxes.
     """
+    if not len(boxes):
+        return boxes
     if ratio_pad is None:  # calculate from img0_shape
         gain = min(img1_shape[0] / img0_shape[0], img1_shape[1] / img0_shape[1])  # gain  = old / new
         new_h, new_w = (max(round(x * gain), 1) for x in img0_shape[:2])  # LetterBox rounds each side
@@ -248,15 +252,17 @@ def scale_boxes(
     for axis, pad, gain in ((0, pad_x, gain_x), (1, pad_y, gain_y)):
         if isinstance(boxes, torch.Tensor):
             coords = boxes[..., axis:4:2]
-            if padding:
+            if padding and pad:
                 (coords[..., :1] if xywh else coords).sub_(pad)
-            coords.div_(gain)
+            if gain != 1:
+                coords.div_(gain)
         else:  # Individual NumPy columns preserve scalar precision and scale efficiently on strided arrays.
             for i in (axis, axis + 2):
                 coord = boxes[..., i]
-                if padding and (not xywh or i < 2):
+                if padding and pad and (not xywh or i < 2):
                     coord -= pad
-                coord /= gain
+                if gain != 1:
+                    coord /= gain
     return boxes if xywh else clip_boxes(boxes, img0_shape)
 
 
