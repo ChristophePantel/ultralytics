@@ -8,7 +8,7 @@ keywords: Ultralytics Platform, API keys, ULTRALYTICS_API_KEY, yolo login, set e
 
 # API Keys
 
-[Ultralytics Platform](https://platform.ultralytics.com) API keys enable secure programmatic access for remote training, inference, and automation. Create named keys with AES-256-GCM encryption for different use cases.
+[Ultralytics Platform](https://platform.ultralytics.com) API keys enable secure programmatic access for remote training, inference, and automation. Create named keys with AES-256-GCM encryption for different use cases. An assistant running [`ul cloud`](../../integrations/agent-skills.md#connect-the-platform-cli) uses the CLI’s API key. Assistants connected through the [MCP server](../mcp.md) use OAuth instead. Manage their access under [Settings > Integrations](settings.md#integrations-tab).
 
 ![Ultralytics Platform Settings API Keys Tab Key List](https://cdn.ul.run/i/c1abcc5fad50796fdf1a5bd67fd29c67.avif)<!-- screenshot -->
 
@@ -244,7 +244,7 @@ Solutions:
 1. Verify the key is copied correctly (including the `ul_` prefix)
 2. Check that the key hasn't been revoked
 3. Confirm the environment variable is set
-4. Ensure you're using Python>=3.11 and `ultralytics>=8.4.120`
+4. Ensure you're using Python>=3.11 and `ultralytics>=8.4.233`
 
 ### Permission Denied
 

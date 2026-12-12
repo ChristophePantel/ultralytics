@@ -25,7 +25,7 @@ accounts, and account management options.
 
 Update your profile information:
 
-![Ultralytics Platform Settings Profile Tab Display Name Bio Company Fields](https://cdn.ul.run/i/55147df3a6dd2d51b090844848e0c4d5.avif)<!-- screenshot -->
+![Ultralytics Platform Settings Profile Tab Display Name Bio Company Fields](https://cdn.ul.run/i/a6b36b141a5e7cb7c5748843b61c2a73.avif)<!-- screenshot -->
 
 | Field                      | Description                                              |
 | -------------------------- | -------------------------------------------------------- |
@@ -88,7 +88,7 @@ default is Private and otherwise keep the source's visibility, which you can cha
 
 Connect your professional profiles:
 
-![Ultralytics Platform Settings Profile Tab Social Links Grid](https://cdn.ul.run/i/b5c6ee3fb5f4ece6ef9cf782da20709c.avif)<!-- screenshot -->
+![Ultralytics Platform Settings Profile Tab Social Links Grid](https://cdn.ul.run/i/1dfabd4d695fc3b5448c101d5fbcfe14.avif)<!-- screenshot -->
 
 | Platform           | Format         |
 | ------------------ | -------------- |
@@ -388,8 +388,7 @@ See [Teams](teams.md) for full documentation on team creation, switching workspa
 
 ## Integrations Tab
 
-The `Integrations` tab is a searchable list, grouped into three categories, of external services you can connect to the
-active workspace.
+Search the `Integrations` tab by service name or browse by category.
 
 **Infrastructure**
 
@@ -397,6 +396,10 @@ active workspace.
 - **Amazon S3** — use datasets stored in S3 without uploading a copy. See [Amazon S3](../integrations/amazon-s3.md).
 - **Google Cloud Storage** — use datasets stored in GCS without uploading a copy. See [Google Cloud Storage](../integrations/google-cloud-storage.md).
 - **Azure Blob Storage** — use datasets stored in Azure without uploading a copy. See [Azure Blob Storage](../integrations/azure-blob-storage.md).
+
+**Access**
+
+- **AI assistants** — review the [permissions](../mcp.md#permissions) you granted each app and click **Disconnect** to revoke access. Jobs the app already started continue running. To change permissions, [connect again from the app](../mcp.md#connect).
 
 **Notifications**
 
