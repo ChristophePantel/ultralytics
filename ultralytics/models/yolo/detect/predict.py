@@ -1,8 +1,36 @@
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
 
+from __future__ import annotations
+
+from functools import lru_cache
+
+import torch
+import torch.nn.functional as F
+
 from ultralytics.engine.predictor import BasePredictor
-from ultralytics.engine.results import Results
+from ultralytics.engine.results import OBB, Boxes, Results
 from ultralytics.utils import nms, ops
+
+
+@lru_cache(maxsize=32)
+def _spatial_grid_parameters(device: torch.device, shape: torch.Size, orig_shape: tuple[int, int]) -> tuple:
+    """Cache per-shape grid constants for native appearance sampling during inference."""
+    h, w = shape
+    oh, ow = orig_shape
+    top, left, height, width = ops.letterbox_span(shape, orig_shape)
+    parameters = torch.tensor(
+        (
+            (0.25, 0.25),
+            (0.75, 0.25),
+            (0.25, 0.75),
+            (0.75, 0.75),
+            (2 * width / (w * ow), 2 * height / (h * oh)),
+            (2 * left / w - 1, 2 * top / h - 1),
+        ),
+        dtype=torch.float32,
+        device=device,
+    )
+    return parameters[:4], parameters[4], parameters[5]
 
 
 class DetectionPredictor(BasePredictor):
@@ -51,15 +79,28 @@ class DetectionPredictor(BasePredictor):
             >>> results = predictor("path/to/image.jpg")
             >>> processed_results = predictor.postprocess(preds, img, orig_imgs)
         """
-        save_feats = getattr(self, "_feats", None) is not None
         # TODO (CP/IRIT): Add Message Passing Inference
+
+        feats = getattr(self, "_feats", None)
+        spatial = isinstance(feats, torch.Tensor)
+        save_feats = feats is not None and not spatial
+        confidence, classes = self.args.conf, self.args.classes
+        if spatial and self.args.task == "detect" and (trackers := getattr(self, "trackers", ())):
+            tracker = trackers[0]
+            # The tracker reads its scene from every class and applies `classes` itself, unless NMS is class-agnostic or
+            # tiles are merged under one max_det.
+            classes = classes if self.args.agnostic_nms or self.args.tile else None
+            # Retain low-score recovery candidates while respecting stricter detector confidence cutoffs.
+            if confidence <= tracker.args.track_low_thresh:
+                confidence = min(confidence, tracker.recovery_floor)
+        iou = kwargs.pop("iou", self.args.iou)
         preds = nms.non_max_suppression(
             preds,
-            self.args.conf,
-            kwargs.pop("iou", self.args.iou),  # allow callers (e.g. TrackTrack loose-NMS recovery) to override IoU
-            self.args.classes,
+            confidence,
+            iou,
+            classes,
             self.args.agnostic_nms,
-            max_det=self.args.max_det,
+            max_det=self.args.max_det if classes is self.args.classes else 1 << 30,
             # TODO (CP/IRIT): transmit the class variants from the model
             use_scores = self.use_scores,
             use_km =self.use_km,
@@ -74,6 +115,10 @@ class DetectionPredictor(BasePredictor):
             class_variants=self.class_variants,
             variant_to_class=self.variant_to_class,
         )
+        if classes is not self.args.classes and max(map(len, preds)) > self.args.max_det:  # cap as filtered NMS does
+            for i, p in enumerate(preds):
+                m = (p[:, 5:6] == p.new_tensor(self.args.classes)).any(1)
+                preds[i] = p[~m | (m.cumsum(0) <= self.args.max_det)]
 
         if not isinstance(orig_imgs, list):  # input images are a torch.Tensor, not a list
             orig_imgs = ops.convert_torch2numpy_batch(orig_imgs)[..., ::-1]
@@ -84,11 +129,47 @@ class DetectionPredictor(BasePredictor):
 
         results = self.construct_results(preds, img, orig_imgs, **kwargs)
 
-        if save_feats:
+        if spatial:  # Consume this batch before tile merging.
+            self._feats = None
+            obj_feats = [
+                self._spatial_features(fmap, r.obb if r.obb is not None else r.boxes, img.shape[-2:])
+                for fmap, r in zip(feats, results)
+            ]
+        if spatial or save_feats:
             for r, f in zip(results, obj_feats):
                 r.feats = f  # add object features to results
 
         return results
+
+    @staticmethod
+    def _spatial_features(fmap: torch.Tensor, boxes: Boxes | OBB, shape: torch.Size) -> torch.Tensor:
+        """Sample four quadrant centers on the finest detection map and pool each point's normalized channels."""
+        if not len(boxes):
+            channels = 4 * fmap.shape[0]
+            return fmap.new_empty((0, 256 if channels % 256 == 0 else channels), dtype=torch.float32)
+        quarters, scale, offset = _spatial_grid_parameters(fmap.device, shape, boxes.orig_shape)
+        if isinstance(boxes, OBB):
+            corners = boxes.xyxyxyxy.float()
+            xy = (
+                corners[:, :1]
+                + (corners[:, 1:2] - corners[:, :1]) * quarters[:, :1]
+                + (corners[:, 3:4] - corners[:, :1]) * quarters[:, 1:]
+            )
+        else:
+            xyxy = boxes.xyxy.float()
+            xy = torch.lerp(xyxy[:, None, :2], xyxy[:, None, 2:], quarters)
+        grid = xy * scale
+        grid += offset
+        # Clamp to feature-cell centers for border sampling on all devices, including MPS.
+        fh, fw = fmap.shape[-2:]
+        grid[..., 0].clamp_(1 / fw - 1, 1 - 1 / fw)
+        grid[..., 1].clamp_(1 / fh - 1, 1 - 1 / fh)
+        if fmap.device.type == "cpu":  # CPU grid_sample requires float32 on older PyTorch versions.
+            fmap = fmap.float()
+        samples = F.grid_sample(fmap[None], grid[None].to(fmap.dtype), align_corners=False)
+        points = F.normalize(samples[0].permute(1, 2, 0).float(), dim=-1)
+        features = F.normalize(points.flatten(1), dim=-1)
+        return features.reshape(len(boxes), 256, -1).mean(2) if features.shape[1] % 256 == 0 else features
 
     @staticmethod
     def get_obj_feats(feat_maps, idxs):
@@ -101,8 +182,6 @@ class DetectionPredictor(BasePredictor):
         Returns:
             (list[torch.Tensor]): Object feature tensors for each image, including empty tensors without detections.
         """
-        import torch
-
         s = min(x.shape[1] for x in feat_maps)  # find shortest vector length
         obj_feats = torch.cat(
             [x.permute(0, 2, 3, 1).reshape(x.shape[0], -1, s, x.shape[1] // s).mean(dim=-1) for x in feat_maps], dim=1
