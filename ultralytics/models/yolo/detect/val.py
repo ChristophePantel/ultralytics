@@ -158,7 +158,8 @@ class DetectionValidator(BaseValidator):
         self.is_lvis = isinstance(val, str) and "lvis" in Path(val).parts and not self.is_coco  # is LVIS
         self.class_map = converter.coco80_to_coco91_class() if self.is_coco else list(range(1, len(model.names) + 1))
         self.args.save_json |= self.args.val and (self.is_coco or self.is_lvis) and not self.training  # run final val
-        
+        self.nc = len(model.names)  # NMS needs the model's class count before single_cls merges predictions
+                
         # TODO (CP/IRIT): compute class variants from composition and refinement data available in the model
         if self.use_km:
             if hasattr(model, 'refinement'):
@@ -186,7 +187,6 @@ class DetectionValidator(BaseValidator):
             self.class_variants = km.encode_variants(self.nc, self.variants)
         # self.no_detection = []
 
-        self.nc = len(model.names)  # NMS needs the model's class count before single_cls merges predictions
         self.names = {0: "item"} if self.args.single_cls and self.nc > 1 else model.names
         self.end2end = getattr(model, "end2end", False)
         native_model = model.model if getattr(model, "format", None) == "pt" else model

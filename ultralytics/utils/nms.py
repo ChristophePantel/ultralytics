@@ -138,12 +138,12 @@ def non_max_suppression(
     # xc: anchor point candidates: maximum confidence is over threshold
     xc =  pred_scores.amax(1) > conf_thres  # candidates
     # xc = prediction[:, 4:mi].amax(1) > conf_thres  # candidates
-    prediction = prediction.transpose(-1, -2)  # shape(1,84,6300) to shape(1,6300,84)
+    pred_scores = pred_scores.transpose(-1, -2)  # shape(1,84,6300) to shape(1,6300,84)
     b, a = xc.nonzero(as_tuple=True)  # image and anchor index of every candidate in the batch
     # One NMS call for the whole batch, bounded by its suppression-mask memory
     batched = bs > 1 and not (rotated or multi_label) and xc.is_cuda and TORCH_1_13 and "torchvision" in sys.modules
     batched &= len(b) <= min(max_nms, 8192)
-    box, cls, mask = prediction[b, a].split((4, nc, extra), 1)
+    box, cls, mask = pred_scores[b, a].split((4, nc, extra), 1)
     if multi_label:
         i, j = torch.where(cls > conf_thres)
         box, conf, mask, b, a = box[i], cls[i, j], mask[i], b[i], a[i]

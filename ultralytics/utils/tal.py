@@ -149,7 +149,7 @@ class TaskAlignedAssigner(nn.Module):
                             i += k
                 saved = (bs * n_max_boxes - sum(k * n for _, k, n in chunks)) * na
                 if not chunks or saved < len(chunks) * (budget // 4):  # each launch costs ~budget / 4 pairs of work
-                    return self._forward(pd_scores, pd_bboxes, anc_points, gt_labels, gt_bboxes, mask_gt, **extra)
+                    return self._forward(pd_scores, pd_bboxes, anc_points, gt_labels, gt_scores, gt_bboxes, mask_gt, **extra)
                 for idx, self.bs, self.n_max_boxes in chunks:
                     gt = (x[idx, : self.n_max_boxes] for x in (gt_labels, gt_bboxes, mask_gt))
                     result = self._forward(
