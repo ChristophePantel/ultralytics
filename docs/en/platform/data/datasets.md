@@ -152,7 +152,7 @@ The Platform supports [Ultralytics YOLO](../../datasets/detect/index.md#ultralyt
     }
     ```
 
-    COCO annotations are automatically converted during upload. Detection (`bbox`), segmentation (`segmentation` polygons), and pose (`keypoints`) tasks are supported, and an object stored as several polygons is joined into one polygon. Category IDs are remapped to a dense 0-indexed sequence across all annotation files. For converting between formats, see [format conversion tools](../../datasets/detect/index.md#port-or-convert-label-formats).
+    COCO annotations are automatically converted during upload. Detection (`bbox`), segmentation (`segmentation` polygons), and pose (`keypoints`) tasks are supported, and an object stored as several polygons is joined into one polygon. Classes are matched across annotation files by category name, so split files that number their categories differently keep each label on the class its own file names, and category IDs are remapped to a dense 0-indexed sequence. For converting between formats, see [format conversion tools](../../datasets/detect/index.md#port-or-convert-label-formats).
 
 === "Classification Layouts"
 
@@ -313,7 +313,7 @@ File uploads and URL imports skip conflicts without prompting: an image is not a
 
 !!! info "Stored Image Encoding"
 
-    TIFF originals are stored byte-for-byte, except multi-band floating-point TIFFs in datasets of up to 3 channels, which training cannot read: they keep their first three bands, are scaled to 8-bit, and are re-encoded. AVIF and WebP originals are stored byte-for-byte when no resize or color change is needed. Everything else is re-encoded — WebP sources stay WebP, and all other sources (JPEG, PNG, BMP, HEIC, JP2, DNG, MPO, converted TIFF, and resized or color-changed AVIF) become JPEG at quality 92. Your original filename and source extension are retained as metadata.
+    TIFF originals are stored byte-for-byte, except floating-point TIFFs, grayscale or multi-band, in datasets of up to 3 channels, which training cannot read: they keep at most their first three bands, are scaled to 8-bit, and are re-encoded. AVIF and WebP originals are stored byte-for-byte when no resize or color change is needed. Everything else is re-encoded — WebP sources stay WebP, and all other sources (JPEG, PNG, BMP, HEIC, JP2, DNG, MPO, converted TIFF, and resized or color-changed AVIF) become JPEG at quality 92. Your original filename and source extension are retained as metadata.
 
 ![Ultralytics Platform Datasets Upload Progress Bar](https://cdn.ul.run/i/17de3eb93ee619a53dbaad3c3a73f6f4.avif)<!-- screenshot -->
 
@@ -1038,6 +1038,8 @@ Workspace viewers can inspect metadata, while members with edit access can repla
 When viewing a public dataset you do not own, click `Clone Dataset` to open the clone dialog. Review the destination workspace, name, visibility, and license, then confirm the clone. The copy includes all images, annotations, and class definitions unless you pick only some of its **Splits** or one of its saved **Versions**, and **Existing dataset** adds the images without labels to a dataset you own instead. To copy only some images, tick them in **Grid** or **Compact** view and click **Clone Images**; its **Annotations** switch decides whether their labels come along. A clone always goes to a different workspace than its source: to duplicate a dataset in its own workspace, or to copy images between datasets you can edit, create or open the destination dataset and use [Copy and Paste](#copy-and-move-images) instead. Public source datasets stay public by default unless the workspace's [default dataset visibility](../account/settings.md#default-visibility) is Private. If the original dataset has a copyleft license, the clone inherits it and the license selector is locked.
 
 For a new dataset, the clone dialog keeps **Clone Dataset** disabled while the URL is already used in the target workspace. Cloning requires enough remaining storage quota to hold the copy.
+
+A dataset created by cloning shows **Forked from** under its name and stats, linking to the source dataset's current owner and URL. The link appears only to viewers who can still open the source, so it is hidden when the source is deleted or private to a workspace they are not in.
 
 !!! note "Connected Datasets"
 

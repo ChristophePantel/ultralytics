@@ -221,7 +221,9 @@ def parse_device(device: str | int | list | tuple | torch.device = "") -> str:
     # Visible physical ids normalized like requested ids and truncated to the torch device count, mirroring CUDA's
     # atoi-style parsing and its stop at the first invalid CVD entry
     cvd = os.environ.get("CUDA_VISIBLE_DEVICES", "").replace(" ", "")
-    visible = [str(int(x)) if x.isdigit() else x for x in cvd.split(",") if x][: torch.cuda.device_count()]
+    visible = [str(int(x)) if x.isdigit() else x for x in cvd.split(",") if x]
+    if visible and any(x.isdigit() for x in device):  # only numeric requests read it; counting GPUs initializes CUDA
+        visible = visible[: torch.cuda.device_count()]
     indices = [x for x in device.split(",") if x.isdigit()]  # requested ids, excluding '-1' and non-numeric tokens
     if indices and all(x in visible for x in indices) and any(int(x) >= torch.cuda.device_count() for x in indices):
         # Ids exceeding the torch device count can only be physical GPU ids under an external CUDA_VISIBLE_DEVICES
@@ -727,18 +729,17 @@ def copy_attr(a, b, include=(), exclude=()):
             setattr(a, k, v)
 
 
-def intersect_dicts(da, db, exclude=()):
-    """Return a dictionary of intersecting keys with matching shapes, excluding 'exclude' keys, using da values.
+def intersect_dicts(da, db):
+    """Return da values for keys in both dictionaries whose shapes match apart from size-1 dimensions, shaped as in db.
 
     Args:
         da (dict): First dictionary.
         db (dict): Second dictionary.
-        exclude (tuple, optional): Keys to exclude.
 
     Returns:
         (dict): Dictionary of intersecting keys with matching shapes.
     """
-    return {k: v for k, v in da.items() if k in db and all(x not in k for x in exclude) and v.shape == db[k].shape}
+    return {k: v.reshape_as(db[k]) for k, v in da.items() if k in db and v.squeeze().shape == db[k].squeeze().shape}
 
 
 def is_parallel(model):
