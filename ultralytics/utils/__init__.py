@@ -18,6 +18,7 @@ import threading
 import time
 import warnings
 from functools import lru_cache
+from math import isfinite
 from pathlib import Path
 from threading import Lock
 from types import SimpleNamespace
@@ -193,7 +194,6 @@ os.environ["KINETO_LOG_LEVEL"] = "5"  # suppress verbose PyTorch profiler output
 # Centralized warning suppression
 warnings.filterwarnings("ignore", message="torch.distributed.reduce_op is deprecated")  # PyTorch deprecation
 warnings.filterwarnings("ignore", message="TRITON_DEFAULT_FP_FUSION is unset")  # torch 2.15 eager bmm, Triton 3.9
-warnings.filterwarnings("ignore", message="The figure layout has changed to tight")  # matplotlib>=3.7.2
 warnings.filterwarnings("ignore", category=FutureWarning, module="timm")  # mobileclip timm.layers deprecation
 warnings.filterwarnings("ignore", category=torch.jit.TracerWarning)  # ONNX/TorchScript export tracer warnings
 warnings.filterwarnings("ignore", category=FutureWarning, message="`torch.jit")  # TorchScript export/inference
@@ -210,15 +210,72 @@ FLOAT_OR_INT = (float, int)
 STR_OR_PATH = (str, Path)
 
 
+def _sanitize_json_value(value):
+    """Make payloads JSON-encodable: non-finite floats become None and other non-JSON values become strings."""
+    if isinstance(value, dict):
+        return {k: _sanitize_json_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_json_value(v) for v in value]
+    if isinstance(value, float):
+        return value if isfinite(value) else None  # avoid "Out of range float values are not JSON compliant" warnings
+    return value if value is None or isinstance(value, (bool, int, str)) else str(value)  # e.g. np.int64, Path
+
+
+class Polars(list):
+    """Ultralytics table of row dictionaries. Use `polars.DataFrame(table)` for the full third-party API."""
+
+    @property
+    def columns(self):
+        """Return the column names in display order."""
+        return list(self[0]) if self else []
+
+    def __getitem__(self, key):
+        """Select a column by name or rows by index or slice."""
+        return [row[key] for row in self] if isinstance(key, str) else super().__getitem__(key)
+
+    def __repr__(self):
+        """Preview the first and last five rows of large tables."""
+        if len(self) > 10:
+            return Polars([*self[:5], dict.fromkeys(self.columns, "..."), *self[-5:]])._format()
+        return self._format() if self else "[]"
+
+    def _format(self):
+        """Align all rows, abbreviating nested coordinates for display only."""
+        from reprlib import repr as short_repr
+
+        columns = self.columns
+        rows = [columns] + [
+            [short_repr(row[c]) if isinstance(row[c], dict) else str(row[c]) for c in columns] for row in self
+        ]
+        widths = [max(map(len, col)) for col in zip(*rows)]
+        return "\n".join("  ".join(v.ljust(w) for v, w in zip(row, widths)).rstrip() for row in rows)
+
+    def write_csv(self):
+        """Return the table as CSV."""
+        import csv
+        from io import StringIO
+
+        output = StringIO()
+        writer = csv.DictWriter(output, fieldnames=self.columns)
+        writer.writeheader()
+        writer.writerows(self)
+        return output.getvalue()
+
+    def write_json(self):
+        """Return the rows as JSON with non-finite numbers encoded as null."""
+        try:
+            return json.dumps(self, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        except ValueError:  # JSON represents non-finite coordinates and metrics as null
+            return json.dumps(_sanitize_json_value(self), ensure_ascii=False, separators=(",", ":"))
+
+
 class DataExportMixin:
     """Mixin class for exporting validation metrics or prediction results in various formats.
 
-    This class provides utilities to export performance metrics (e.g., mAP, precision, recall) or prediction results
-    from detection, segmentation, depth, classification, or pose estimation tasks into various formats: Polars
-    DataFrame, CSV, and JSON. Subclasses must implement a `summary(normalize, decimals)` method.
+    Subclasses provide `summary(normalize, decimals)` as a list of row dictionaries.
 
     Methods:
-        to_df: Convert summary to a Polars DataFrame.
+        to_df: Return the summary as a built-in table.
         to_csv: Export results as a CSV string.
         to_json: Export results as a JSON string.
 
@@ -232,18 +289,16 @@ class DataExportMixin:
     """
 
     def to_df(self, normalize=False, decimals=5):
-        """Create a Polars DataFrame from the prediction results summary or validation metrics.
+        """Create a built-in table from prediction results or validation metrics.
 
         Args:
             normalize (bool, optional): Normalize numerical values for easier comparison.
             decimals (int, optional): Decimal places to round floats.
 
         Returns:
-            (polars.DataFrame): Polars DataFrame containing the summary data.
+            (Polars): A list of row dictionaries with column access by name.
         """
-        import polars as pl  # scope for faster 'import ultralytics'
-
-        return pl.DataFrame(self.summary(normalize=normalize, decimals=decimals))
+        return Polars(self.summary(normalize=normalize, decimals=decimals))
 
     def to_csv(self, normalize=False, decimals=5):
         """Export results or metrics to CSV string format.
@@ -255,26 +310,7 @@ class DataExportMixin:
         Returns:
             (str): CSV content as string.
         """
-        import polars as pl
-
-        df = self.to_df(normalize=normalize, decimals=decimals)
-
-        try:
-            return df.write_csv()
-        except Exception:
-            # Minimal string conversion for any remaining complex types
-            def _to_str_simple(v):
-                if v is None:
-                    return ""
-                elif isinstance(v, (dict, list, tuple, set)):
-                    return repr(v)
-                else:
-                    return str(v)
-
-            df_str = df.select(
-                [pl.col(c).map_elements(_to_str_simple, return_dtype=pl.String).alias(c) for c in df.columns]
-            )
-            return df_str.write_csv()
+        return self.to_df(normalize=normalize, decimals=decimals).write_csv()
 
     def to_json(self, normalize=False, decimals=5):
         """Export results to JSON format.
@@ -395,80 +431,6 @@ class IterableSimpleNamespace(SimpleNamespace):
     def get(self, key, default=None):
         """Return the value of the specified key if it exists; otherwise, return the default value."""
         return getattr(self, key, default)
-
-
-def plt_settings(rcparams=None, backend="Agg"):
-    """Decorator to temporarily set rc parameters and the backend for a plotting function.
-
-    Args:
-        rcparams (dict, optional): Dictionary of rc parameters to set. Defaults to {"font.size": 11}.
-        backend (str, optional): Name of the backend to use.
-
-    Returns:
-        (Callable): Decorator that runs the wrapped function with temporarily set rc parameters and backend.
-
-    Examples:
-        >>> import matplotlib.pyplot as plt
-        >>> from ultralytics.utils import plt_settings
-        >>> @plt_settings({"font.size": 12})
-        ... def plot_function():
-        ...     plt.figure()
-        ...     plt.plot([1, 2, 3])
-        ...     plt.savefig("plot.png")
-    """
-    if rcparams is None:
-        rcparams = {"font.size": 11}
-
-    def decorator(func):
-        """Decorator to apply temporary rc parameters and backend to a function."""
-
-        def wrapper(*args, **kwargs):
-            """Set rc parameters and backend, call the original function, and restore the settings."""
-            import matplotlib.pyplot as plt  # scope for faster 'import ultralytics'
-
-            # Prepend Arial Unicode for non-Latin text (CJK, Arabic, etc.); matplotlib falls back if missing
-            if "font.sans-serif" not in rcparams and not wrapper._fonts_registered:
-                from matplotlib import font_manager
-
-                # Register any fonts in Ultralytics config dir (e.g. Arial.Unicode.ttf) with matplotlib
-                known = {f.fname for f in font_manager.fontManager.ttflist}
-                for f in USER_CONFIG_DIR.glob("*.ttf"):
-                    if str(f) not in known:
-                        font_manager.fontManager.addfont(str(f))
-                wrapper._fonts_registered = True
-            rc = (
-                rcparams
-                if "font.sans-serif" in rcparams
-                else {**rcparams, "font.sans-serif": ["Arial Unicode MS", *plt.rcParams.get("font.sans-serif", [])]}
-            )
-
-            original_backend = plt.get_backend()
-            switch = backend.lower() != original_backend.lower()
-            if switch:
-                # Resolve configured backends first, as get_backend() may return an unavailable backend name
-                if plt._backend_mod is None:
-                    try:
-                        plt.switch_backend(original_backend)
-                    except ImportError:
-                        original_backend = None
-                plt.close("all")  # auto-close()ing of figures upon backend switching is deprecated since 3.8
-                plt.switch_backend(backend)
-
-            # Plot with backend and always revert to original backend
-            try:
-                with plt.rc_context(rc):
-                    result = func(*args, **kwargs)
-            finally:
-                if switch:
-                    plt.close("all")
-                    if original_backend:
-                        plt.switch_backend(original_backend)
-            return result
-
-        wrapper._fonts_registered = False
-        return wrapper
-
-    return decorator
 
 
 def set_logging(name=LOGGING_NAME, verbose=True):
@@ -703,10 +665,11 @@ class YAML:
     def _dump(cls, v, indent: str = "") -> str:
         """Serialize a dict or list in PyYAML's block layout, with scalars and empty collections inline."""
         out = []
-        for k, x in v.items() if isinstance(v, dict) else enumerate(v):
-            head = f"{indent}{cls._repr(k)}:" if isinstance(v, dict) else f"{indent}-"
+        mapping = isinstance(v, dict)
+        for k, x in v.items() if mapping else enumerate(v):
+            head = f"{indent}{cls._repr(k)}:" if mapping else f"{indent}-"
             if isinstance(x, (dict, list, tuple)) and x:
-                if isinstance(v, dict):  # nested dict indented, nested list at the key's indent like PyYAML
+                if mapping:  # nested dict indented, nested list at the key's indent like PyYAML
                     out.append(f"{head}\n{cls._dump(x, indent + '  ' if isinstance(x, dict) else indent)}")
                 else:  # '- - x' and '- k: v' put the item's first line after its dash
                     out.append(f"{head} {cls._dump(x, indent + '  ')[len(indent) + 2 :]}")
@@ -727,7 +690,12 @@ class YAML:
         if isinstance(v, (dict, list, tuple)):
             return "{}" if isinstance(v, dict) else "[]"
         v = str(v)
-        if v.isprintable() and cls._PLAIN.fullmatch(v) and cls._scalar(v) is v and v.lower() not in cls._YAML11:
+        if (
+            v.isprintable()
+            and (v.isidentifier() or cls._PLAIN.fullmatch(v))
+            and cls._scalar(v) is v
+            and v.lower() not in cls._YAML11
+        ):
             return v
         return re.sub(r"[\x7f-\x9f]", lambda m: f"\\x{ord(m[0]):02x}", json.dumps(v, ensure_ascii=False))
 
@@ -874,8 +842,11 @@ class YAML:
         if rest[0] in "[{\"'":  # flow collection or quoted scalar, possibly spanning lines
             flow, i, k = rest[0] in "[{", self.i, 0
             while True:  # add following lines in doubling chunks so long multi-line values stay linear
-                text = "\n".join([rest, *self.lines[i : i + k]])
-                end = self._flow_end(text) if flow else (m.end() if (m := self._QUOTED.match(text)) else -1)
+                text = "\n".join([rest, *self.lines[i : i + k]]) if k else rest
+                if flow:
+                    end, toks = self._flow_tokens(text)
+                else:
+                    end = m.end() if (m := self._QUOTED.match(text)) else -1
                 if end >= 0:
                     break
                 if i + k >= len(self.lines):
@@ -885,7 +856,7 @@ class YAML:
             tail = text[end:].split("\n", 1)[0].strip(" \t")
             if tail[:1] not in {"", "#"}:
                 self._error(f"unexpected {tail!r}")
-            return self._flow(text[:end]) if flow else self._unquote(text[:end])
+            return self._flow(text[:end], toks) if flow else self._unquote(text[:end])
         if rest[0] in "|>":
             return self._block_scalar(rest, n)
         if rest[0] in "&*!":
@@ -928,18 +899,20 @@ class YAML:
         return (text + "\n" if text else "") + "\n" * (trailing if "+" in h else 0)
 
     @classmethod
-    def _flow_end(cls, text):
-        """Return the index just past the flow collection that opens text, or -1 if it continues on the next line."""
-        depth = 0
+    def _flow_tokens(cls, text):
+        """Tokenize the leading flow collection, returning its end index or -1 if incomplete."""
+        depth, toks = 0, []
         for m in cls._FLOW.finditer(text):
+            if m[3]:  # comment
+                continue
+            toks.append((m[1], m[2], m[4]))
             depth += (m[2] in {"[", "{"}) - (m[2] in {"]", "}"})
             if not depth:
-                return m.end()
-        return -1
+                return m.end(), toks
+        return -1, toks
 
-    def _flow(self, text):
+    def _flow(self, text, toks):
         """Parse a complete flow collection."""
-        toks = [(m[1], m[2], m[4]) for m in self._FLOW.finditer(text) if not m[3]]
         pos = 0
 
         def node():
@@ -949,8 +922,11 @@ class YAML:
             pos += 1
             if plain and plain[0] in "&*!":
                 self._error("anchors, aliases and tags are not supported")
-            if q or plain:
-                return self._unquote(q) if q else self._scalar(re.sub(self._FOLD, self._fold, plain.rstrip(" \t\n")))
+            if q:
+                return self._unquote(q)
+            if plain:
+                plain = plain.rstrip(" \t\n")
+                return self._scalar(re.sub(self._FOLD, self._fold, plain) if "\n" in plain else plain)
             if ind not in {"[", "{"}:
                 self._error(f"unexpected {ind!r} in {text!r}")
             close, out = ("]", []) if ind == "[" else ("}", {})
@@ -1067,7 +1043,8 @@ def is_colab():
     Returns:
         (bool): True if running inside a Colab notebook, False otherwise.
     """
-    return "COLAB_RELEASE_TAG" in os.environ or "COLAB_BACKEND_VERSION" in os.environ
+    # Kaggle images also set COLAB_RELEASE_TAG
+    return not is_kaggle() and ("COLAB_RELEASE_TAG" in os.environ or "COLAB_BACKEND_VERSION" in os.environ)
 
 
 def is_kaggle():
@@ -1076,7 +1053,7 @@ def is_kaggle():
     Returns:
         (bool): True if running inside a Kaggle kernel, False otherwise.
     """
-    return os.environ.get("PWD") == "/kaggle/working" and os.environ.get("KAGGLE_URL_BASE") == "https://www.kaggle.com"
+    return "KAGGLE_KERNEL_RUN_TYPE" in os.environ
 
 
 def is_jupyter():
@@ -1614,10 +1591,9 @@ class JSONDict(dict):
     def _load(self):
         """Load the data from the JSON file into the dictionary."""
         try:
-            if self.file_path.exists():
-                with open(self.file_path) as f:
-                    # Use the base dict update to avoid persisting during reads
-                    super().update(json.load(f))
+            super().update(json.loads(self.file_path.read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            pass
         except json.JSONDecodeError:
             LOGGER.warning(f"Error decoding JSON from {self.file_path}. Starting with an empty dictionary.")
         except Exception as e:
@@ -1627,8 +1603,7 @@ class JSONDict(dict):
         """Save the current state of the dictionary to the JSON file."""
         try:
             self.file_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.file_path, "w", encoding="utf-8") as f:
-                json.dump(dict(self), f, indent=2, default=self._json_default)
+            self.file_path.write_text(json.dumps(self, indent=2, default=self._json_default), encoding="utf-8")
         except Exception as e:
             LOGGER.error(f"Error writing to {self.file_path}: {e}")
 
@@ -1836,17 +1811,7 @@ SETTINGS = SettingsManager()  # initialize settings
 DATASETS_DIR = Path(SETTINGS["datasets_dir"])  # global datasets directory
 WEIGHTS_DIR = Path(SETTINGS["weights_dir"])  # global weights directory
 RUNS_DIR = Path(SETTINGS["runs_dir"])  # global runs directory
-ENVIRONMENT = (
-    "Colab"
-    if IS_COLAB
-    else "Kaggle"
-    if IS_KAGGLE
-    else "Jupyter"
-    if IS_JUPYTER
-    else "Docker"
-    if IS_DOCKER
-    else platform.system()
-)
+ENVIRONMENT = "Colab" if IS_COLAB else "Kaggle" if IS_KAGGLE else "Docker" if IS_DOCKER else platform.system()
 TESTS_RUNNING = is_pytest_running() or is_github_action_running()
 set_sentry()
 
