@@ -530,30 +530,30 @@ class ConfusionMatrix(DataExportMixin):
             # store all ground-truth objects
             for i in range(gt_cls.shape[0]):
                 self._append_matches("GT", batch, i)  # store GT
-        no_pred = detections["cls"].shape[0] == 0
+        # no_pred = detections["cls"].shape[0] == 0
         # -----------------------------
         # CASE 1: No ground truth (Image contains no objects, but model predicted something)
         # -----------------------------
-
+        # Get all detections that are over the confidence threshold
+        # Filter detections by confidence threshold
+        keep = detections["conf"] > conf  # copy masks and keypoints only when matches are saved
+        detections = {k: v[keep] for k, v in detections.items() if k in {"bboxes", "conf", "cls"} or self.matches}
+        # if there are predictions but no ground truth
         if gt_cls.shape[0] == 0:  # Check if labels is empty
-            # if there are predictions but no ground truth
-            if not no_pred:
-                # Get all detections that are over the confidence threshold
-                detections = {k: detections[k][detections["conf"] > conf] for k in detections}
-                 # detection_classes is the list of predicted classes converted from from float to int then tensor to list 
-                detection_classes = detections["cls"].int().tolist()
-                # (i is the index and dc is the predicted class number)
-                for i, dc in enumerate(detection_classes):
-                    # self.nc represents no ground truth match (on the extra column)
-                    self.matrix[dc, self.nc] += 1  # FP
-                    self._append_matches("FP", detections, i)
+            # detection_classes is the list of predicted classes converted from from float to int then tensor to list 
+            detection_classes = detections["cls"].int().tolist()
+            # (i is the index and dc is the predicted class number)
+            for i, dc in enumerate(detection_classes):
+                # self.nc represents no ground truth match (on the extra column)
+                self.matrix[dc, self.nc] += 1  # FP
+                self._append_matches("FP", detections, i)
             return
         
         # -----------------------------
         # CASE 2: No predictions (Image contains objects, but model predicted nothing)
         # -----------------------------        
-        
-        if no_pred:
+
+        if detections["cls"].shape[0] == 0:
             # first convert gt_cls from float to int then tensor to list 
             # gt_classes is the list of ground truth classes 
             gt_classes = gt_cls.int().tolist()
@@ -567,9 +567,7 @@ class ConfusionMatrix(DataExportMixin):
         # -----------------------------
         # CASE 3: Normal case (GT + predictions exist)
         # -----------------------------
-
-        # Filter detections by confidence threshold
-        detections = {k: detections[k][detections["conf"] > conf] for k in detections}
+        
         # first convert gt_cls from float to int then tensor to list 
         # gt_classes is the list of ground truth classes 
         gt_classes = gt_cls.int().tolist()
@@ -1850,14 +1848,15 @@ class SemanticMetrics(SimpleClass, DataExportMixin):
             self.matrix = torch.zeros((self.cm_nc, self.cm_nc), device=preds.device, dtype=torch.float32)
 
         valid = (targets != 255) & (preds >= 0) & (preds < self.cm_nc) & (targets >= 0) & (targets < self.cm_nc)
-        idx = self.cm_nc * targets[valid].long() + preds[valid]
+        t = targets[valid].long()
+        idx = self.cm_nc * t + preds[valid]
         for i in idx.split(1 << 24):  # float32 counts are exact up to 2**24 per chunk; bincount is very slow on MPS
             hist = torch.zeros(self.cm_nc**2, device=i.device, dtype=self.matrix.dtype)
             self.matrix += hist.scatter_add_(0, i, torch.ones_like(i, dtype=hist.dtype)).view_as(self.matrix)
 
         present = torch.zeros((targets.shape[0], self.cm_nc), dtype=torch.bool, device=targets.device)
         batch_idx = torch.arange(targets.shape[0], device=targets.device).view(-1, 1, 1).expand_as(targets)
-        present.view(-1).index_fill_(0, batch_idx[valid] * self.cm_nc + targets[valid].long(), True)
+        present.view(-1).index_fill_(0, batch_idx[valid] * self.cm_nc + t, True)
         if self.nc == 1:
             self.nt_per_image[0] += int(present[:, 1].sum())
         else:
