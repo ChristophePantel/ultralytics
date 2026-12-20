@@ -173,12 +173,12 @@ For FP16, each generation selects the reference phone SoC in the table. The Snap
 
 W8A16 calibrates per-channel 8-bit weights and 16-bit activations with ONNX Runtime's QDQ flow. FP16 (`quantize=16`) compiles the float graph directly for the selected SoC and skips calibration. The Snapdragon 888 (`name=68`) supports W8A16 only.
 
-| `quantize`         | Result                                                                                                                                  |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| unset or `'w8a16'` | W8A16 context binary. YOLO26n is 3.6 MB.                                                                                                |
-| `16`               | FP16 context binary. YOLO26n is 6.4 MB. Needs no calibration `data`.                                                                    |
-| `8`                | Fails with `quantize=8 (INT8) is not supported; format='qnn' supports quantize=16 (FP16), 'w8a16' (INT8 weights + INT16 activations).`  |
-| `32`               | Fails with `quantize=32 (FP32) is not supported; format='qnn' supports quantize=16 (FP16), 'w8a16' (INT8 weights + INT16 activations).` |
+| `quantize`         | Result                                                                                                                                   |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| unset or `'w8a16'` | W8A16 context binary. YOLO26n is 3.6 MB.                                                                                                 |
+| `16`               | FP16 context binary. YOLO26n is 6.4 MB. Needs no calibration `data`.                                                                     |
+| `8`                | Fails with `quantize=8 (INT8) is not supported; format='qnn' supports quantize=16 (FP16), 'w8a16' (INT8 weights + 16-bit activations).`  |
+| `32`               | Fails with `quantize=32 (FP32) is not supported; format='qnn' supports quantize=16 (FP16), 'w8a16' (INT8 weights + 16-bit activations).` |
 
 Both precisions use `float32` input and output tensors, except for the semantic class map. To export FP16 for a Snapdragon X Elite, run:
 
@@ -279,7 +279,7 @@ names = ast.literal_eval(session.get_modelmeta().custom_metadata_map["names"])  
 On a Windows on Snapdragon laptop, or a Linux ARM64 board whose BSP provides the HTP runtime (see [Qualcomm Linux Boards](#qualcomm-linux-boards)), install the package with `pip install ultralytics onnxruntime-qnn` and copy `yolo26n_qnn.onnx` to it. `YOLO("yolo26n_qnn.onnx")` then registers the QNN Execution Provider and runs the context binary with its HTP backend. The exports made with `onnxruntime-qnn` 2.8.0 for this page ran on such a laptop, see the [Windows measurements](#windows-on-snapdragon-laptop).
 
 - **Matching HTP**: export with the `name` of the HTP generation of your device.
-- **Android apps**: the README of the [Flutter plugin](#ultralytics-flutter-plugin) lists the setup it uses for `_qnn.onnx` models: the `com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0` and `com.qualcomm.qti:qnn-runtime:2.51.0` packages, and `useLegacyPackaging = true` in `packagingOptions.jniLibs`, because the Hexagon DSP loader needs real `.so` files. It also says that exports made before Ultralytics 8.4.188 with `onnxruntime-qnn` 2.4 or newer fail to load there with `Input name not found`. This setup was not run with the exports of this page.
+- **Android apps**: the README of the [Flutter plugin](#ultralytics-flutter-plugin) lists the setup it uses for `_qnn.onnx` models: the `com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0` and `com.qualcomm.qti:qnn-runtime:2.53.0` packages, and `useLegacyPackaging = true` in `packagingOptions.jniLibs`, because the Hexagon DSP loader needs real `.so` files. It also says that exports made before Ultralytics 8.4.188 with `onnxruntime-qnn` 2.4 or newer fail to load there with `Input name not found`. This setup was not run with the exports of this page.
 - **NPU only**: on a Snapdragon device the context binary runs only on the HTP. For the Adreno GPU or the CPU, export a [LiteRT](litert.md) or a standard [ONNX](onnx.md) model instead; the [Android measurements](#android-phone) compare LiteRT on the CPU and GPU with QNN on the NPU.
 - **Fixed input shape**: the model always runs at its export `imgsz` and `batch`, which Ultralytics reads from the ONNX metadata. An `imgsz` passed to `predict` or `val` is ignored. Smaller batches are padded, and a `batch=2` model also ran predictions on one and on three images.
 - **File name**: keep `_qnn.onnx` at the end of the file name, because Ultralytics recognizes the format by it. A copy named `yolo26n_npu.onnx` loads as a plain ONNX model and fails with `EPContext node generated by 'QNNExecutionProvider' is not compatible with any execution provider added to the session.`
