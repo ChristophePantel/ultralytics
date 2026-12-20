@@ -856,7 +856,6 @@ class MultipleConfusionMatrix(ConfusionMatrix):
             item.plot_matches(img, im_file, save_dir)
         
     @TryExcept(msg="ConfusionMatrix plot failure")
-    @plt_settings()
     def plot(self, normalize: bool = True, save_dir: str = "", on_plot=None):  
         for item in self.confusion_matrix_list:
             item.plot(normalize, save_dir, on_plot)
