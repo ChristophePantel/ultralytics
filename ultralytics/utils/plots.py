@@ -13,7 +13,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps, features
+from PIL import Image, ImageColor, ImageOps, features
 from PIL import __version__ as pil_version
 
 from ultralytics.utils.checks import FONT, FONT_UNICODE, check_font, check_version
@@ -52,9 +52,18 @@ def _font_name(text: str) -> str:
     return FONT if text.isascii() or re.fullmatch(r"[\x00-\u024f–δ]*", text) else FONT_UNICODE
 
 
+def _image_draw(image: Image.Image):
+    """Load Pillow's drawing and font support only when rendering raster output."""
+    from PIL import ImageDraw
+
+    return ImageDraw.Draw(image)
+
+
 @lru_cache(maxsize=8)
 def _font(name: str, size: int, layout_engine: int | None = None):
     """Load a TrueType font once per name, size and layout engine, falling back to PIL's default font."""
+    from PIL import ImageFont
+
     try:
         path = check_font(name)
         font = ImageFont.truetype(str(path), size, layout_engine=layout_engine) if path else ImageFont.load_default()
@@ -135,7 +144,7 @@ class Plots:
         self.svg = [] if svg else None
         if not svg:
             self.image = Image.new("RGB", (width, height), "white")
-            self.draw = ImageDraw.Draw(self.image)
+            self.draw = _image_draw(self.image)
 
     def text(
         self,
@@ -183,7 +192,7 @@ class Plots:
         dx = {"start": 0, "middle": w / 2, "end": w}[anchor]
         if angle:
             mask = Image.new("L", (max(w, 1), max(h, 1)))
-            draw = ImageDraw.Draw(mask)
+            draw = _image_draw(mask)
             for u, v, part, font in runs:
                 draw.text((u, v), part, fill=255, font=font)
             mask = mask.rotate(angle, expand=True, resample=Image.BICUBIC)
@@ -264,10 +273,11 @@ class Plots:
             np.minimum(mask, np.linspace(97, 9, h, dtype=np.uint8)[:, None], out=mask)
         self.image.paste(color, (x - width, y - width, x + w + width, y + h + width), Image.fromarray(mask))
 
-    def axes(self, box: tuple, xlim: tuple | None, ylim: tuple, ticks: int = 4):
+    def axes(self, box: tuple, xlim: tuple | None, ylim: tuple, ticks: int = 4, scale: int = 1):
         """Draw a grid at (left, top, width, height) and return a transform from data to pixel coordinates.
 
         Pass numeric (minimum, maximum) pairs for the axes or omit x ticks with xlim=None for category charts.
+        Use `scale` to enlarge tick labels, spacing and grid lines for high-resolution charts.
         """
         left, top, w, h = box
         x0, x1 = xlim if xlim is not None else (0, 1)
@@ -287,15 +297,15 @@ class Plots:
             if lo == hi:
                 return [lo]
             step = (hi - lo) / ticks
-            unit = 10 ** math.floor(math.log10(step))
+            unit = 10.0 ** math.floor(math.log10(step))
             step = min((m * unit for m in (1, 2, 2.5, 5, 10)), key=lambda s: abs(s - step))
             return np.arange(math.ceil(lo / step - 1e-9), math.floor(hi / step + 1e-9) + 1) * step
 
-        size = min(21, max(17, w // 32))
+        size = min(21, max(17, w // 32)) * scale
         for value in marks(y0, y1):
             y = top + h * (y1 - value) / (y1 - y0)
-            self.line([(left, y), (left + w, y)])
-            self.text(left - 12, y, tick(value), size, "end")
+            self.line([(left, y), (left + w, y)], width=scale)
+            self.text(left - 12 * scale, y, tick(value), size, "end")
         if xlim is not None:
             xs = marks(x0, x1)
             if x0 == x1:
@@ -304,7 +314,7 @@ class Plots:
                 xs = np.unique(np.round(xs))
             for value in xs:
                 x = left + w * (value - x0) / (x1 - x0)
-                self.text(x, top + h + 22, tick(value), size)
+                self.text(x, top + h + 22 * scale, tick(value), size)
 
         def project(x, y):
             return np.column_stack(
@@ -344,7 +354,7 @@ class Plots:
             pad = (bottom - self.height) // 2 if self.width == self.height else 0
             if self.svg is None:
                 self.image = ImageOps.expand(self.image, (pad, 0, pad, bottom - self.height), "white")
-                self.draw = ImageDraw.Draw(self.image)
+                self.draw = _image_draw(self.image)
             elif pad:
                 self.svg = [f'<g transform="translate({pad} 0)">', *self.svg, "</g>"]
             self.width += 2 * pad
