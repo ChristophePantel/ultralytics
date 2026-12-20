@@ -1,6 +1,6 @@
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
 
-__version__ = "8.4.239"
+__version__ = "8.4.244"
 
 __version__ = __version__ + " (variant CP/IRIT)"
 

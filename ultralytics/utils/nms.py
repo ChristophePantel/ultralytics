@@ -32,6 +32,7 @@ def non_max_suppression(
     rotated: bool = False,
     end2end: bool = False,
     return_idxs: bool = False,
+    candidates=None,
     use_scores : bool = False,
     use_km : bool = False,
     use_km_scores : bool = False,
@@ -69,6 +70,7 @@ def non_max_suppression(
         rotated (bool): Whether to handle Oriented Bounding Boxes (OBB).
         end2end (bool): Whether the model is end-to-end and doesn't require NMS.
         return_idxs (bool): Whether to return the indices of kept detections.
+        candidates (list | None): Optional destination for each image's detections before suppression.
 
     Returns:
         (list[torch.Tensor] | tuple[list[torch.Tensor], list[torch.Tensor]]): List of detections per image with shape
@@ -157,6 +159,11 @@ def non_max_suppression(
         filt = (det[:, 5:6] == classes).any(1)
         det, b, a = det[filt], b[filt], a[filt]
 
+    if not batched or candidates is not None:
+        counts = [len(b)] if bs == 1 else torch.bincount(b, minlength=bs).tolist()
+        detections = det.split(counts)
+        if candidates is not None:
+            candidates.extend(detections)
     if batched:
         # The class offsets of the loop below, then one row offset per image that float64 adds without rounding
         boxes = (det[:, :4] + det[:, 5:6] * (0 if agnostic else max_wh)).double()
@@ -167,7 +174,7 @@ def non_max_suppression(
         output = [v[:max_det] for v in det[i].split(counts)]
         return (output, [v[:max_det] for v in a[i].split(counts)]) if return_idxs else output
 
-    if len(b) > TORCHVISION_NMS_MIN and not rotated and prediction.device.type != "xpu":
+    if not rotated and prediction.device.type != "xpu" and min(max(counts, default=0), max_nms) > TORCHVISION_NMS_MIN:
         import torchvision  # noqa: F401, before the time limit starts: large candidate sets use its NMS kernel
 
     t = time.time()
@@ -184,108 +191,113 @@ def non_max_suppression(
         
     output = [torch.zeros((0, output_size), device=prediction.device)] * bs
     keepi = [torch.empty(0, dtype=torch.long, device=prediction.device)] * bs  # to store the kept idxs
-    counts = [len(b)] if bs == 1 else torch.bincount(b, minlength=bs).tolist()
+
+    # counts = [len(b)] if bs == 1 else torch.bincount(b, minlength=bs).tolist()
+    # # xi: image_index,
+    # # x: image_prediction, 
+    # # xk as image_anchor_point_indexes
+    # for xi, (x, xk) in enumerate(zip(det.split(counts), a.split(counts))):  # image index, (preds, preds indices)
+    #     # Apply constraints
+    #     # x[((x[:, 2:4] < min_wh) | (x[:, 2:4] > max_wh)).any(1), 4] = 0  # width-height
+    #     # selected_image_prediction[((selected_image_prediction[:, 2:4] < min_wh) | (selected_image_prediction[:, 2:4] > max_wh)).any(1), 4] = 0  # width-height
+    #     # filt: image_anchor_point_candidates
+    #     filt = xc[xi]  # confidence for each anchor point in an image index
+    #     x = x[filt] # selected image predictions 
+    #     if not rotated:
+    #         x[:, :4] = xywh2xyxy(x[:, :4])
+    #     if return_idxs:
+    #         xk = xk[filt] # selected image anchor point indexes
+    #
+    #     # If none remain process next image
+    #     if not x.shape[0]:
+    #         continue
+    #
+    #     # Detections matrix nx6 (xyxy, conf, cls)
+    #     # box: bounding boxes (predicted_boxes)
+    #     # cls: confidence scores (bounding box confidence and class score) (predicted_scores)
+    #     # km: class scores (predicted_km_scores)
+    #     # mask: points from the polyhedra mask (predicted_masks)
+    #     # predicted_scores: confidence map : associate to each class a confidence for the box as this class (between 0 and infnty)
+    #     # predicted_km_scores: class map : associate to each class a confidence that the object is of this class (between 0 and 1)
+    #     if use_km_scores:
+    #         box, cls, km, mask = x.split((4, nc, nc, extra), 1) # bounding box, confidence scores, class scores, additional data
+    #     else:
+    #         box, cls, mask = x.split((4, nc, extra), 1) # bounding box, confidence scores, additional data
+    #
+    #     if multi_label:
+    #         # TODO (CP/IRIT): compute BCE between predicted_scores and class_variants instead of simple predicted score
+    #         # indices in predicted_scores where the values are over conf_thres, i: anchor point index, j: class index  
+    #         # i: selected anchor points (when cls > conf_thres)
+    #         # j: selected confidence score (when cls > conf_thres): selected_classes
+    #         i, j = torch.where(cls > conf_thres)
+    #         selected_boxes = box[i]
+    #         selected_confidence = x[i, 4 + j, None]
+    #         selected_class = j[:, None].float()
+    #         selected_mask = mask[i]
+    #         if use_scores:
+    #             # TODO (CP/IRIT): select the class based on BCE between class variants from the knowledge model and class predicted scores
+    #             selected_scores = cls[i]
+    #             if use_km:
+    #                 if use_km_scores:
+    #                     selected_km_scores = km[i]
+    #                     # TODO (CP/IRIT): use selected class (yolo) OR variant (km)
+    #                     if use_variant_selection:
+    #                         # TODO (CP/IRIT): Compare variants with selected predicted scores to identify
+    #                         # my_variants = class_variants
+    #                         # test_bce = scores_bce(my_variants, my_variants)
+    #                         # selected_test_bce = torch.argmin(test_bce,1)
+    #                         # bce = scores_bce(class_variants, selected_scores)
+    #                         # selected_variant_bce = torch.unsqueeze(torch.argmin(bce,1),1)
+    #                         # selected_class_from_variant_bce = variant_to_class[selected_variant_bce]
+    #                         # test_sfe = scores_fuzzy_equiv(my_variants, my_variants)
+    #                         # selected_test_sfe = torch.argmax(test_sfe,1)
+    #                         # Remove abstract variants (without abstract variant version).
+    #                         # class_variants[2,2] = 0.0 # Animals
+    #                         # class_variants[119,58] = 0.0 # Vehicle
+    #                         variants_scores = scores_fuzzy_equiv(class_variants, selected_km_scores)
+    #                         selected_variants_scores, selected_variants = torch.max(variants_scores,1)
+    #                         selected_variants = selected_variants.unsqueeze(1)
+    #                         selected_variants_scores = selected_variants_scores.unsqueeze(1)
+    #                         # selected_variant_sfe = torch.unsqueeze(torch.argmax(sfe,1),1)
+    #                         selected_classes_from_variants = variant_to_class[selected_variants]
+    #                         # if use_km_metrics:
+    #                         #     selected_classes_from_variants = best
+    #
+    #                         # cpu = torch.device('cpu')
+    #                         # selected_variant = torch.unsqueeze(torch.argmin(bce,1),1)
+    #                         # variant_to_class_decoder = torch.tensor([variant_to_class[i] for i in range(len(variant_to_class))],device=selected_variant.device)
+    #                         # selected_class_from_variant = selected_class_from_variant_sfe
+    #                         # selected_class_from_variant = selected_variant.to(cpu).apply_(variant_to_class.get).to(class_variants.device)
+    #                         # neq_indexes, neq_values = torch.where(selected_class_from_variant != selected_class)
+    #                         # TODO (CP/IRIT): Duplicate bounding boxes for each class in each selected variant, keep the variant index for the fusion phase 
+    #                         # (CP/IRIT): size 4/box + 1/conf + 1/cls + nc/scores + 1/var + nc/km_scores + extra
+    #                         x = torch.cat((selected_boxes, selected_confidence, selected_classes_from_variants, selected_scores, selected_variants, selected_km_scores, selected_mask), 1) # box[i] box of the i-th prediction, selected_image_prediction[i, 4+j] score of the j-th class in the i-th prediction, j[:] class number, cls[i] scores of the i-th prediction, mask[i] extra data of the i-th prediction
+    #                 else: # use_km_scores
+    #                     # (CP/IRIT): size 4/box + 1/conf + 1/cls + 1/var + mask
+    #                     x = torch.cat((selected_boxes, selected_confidence, selected_class, selected_scores, selected_class, selected_mask), 1)
+    #             else: # use_km
+    #                 x = torch.cat((selected_boxes, selected_confidence, selected_class, selected_scores, selected_mask), 1)
+    #         else: # use_scores
+    #             # (CP/IRIT): size 4/box + 1/conf + 1/cls + mask
+    #             x = torch.cat((selected_boxes, selected_confidence, selected_class, selected_mask), 1)
+    #             # selected_image_prediction = torch.cat((selected_boxes, selected_confidence, selected_class, selected_scores, selected_class, selected_mask), 1) # box[i] box of the i-th prediction, selected_image_prediction[i, 4+j] score of the j-th class in the i-th prediction, j[:] class number, cls[i] scores of the i-th prediction, mask[i] extra data of the i-th prediction
+    #         if return_idxs:
+    #             xk = xk[i]
+    #     else:  # best class only
+    #         conf, j = cls.max(1, keepdim=True)  # every row already passed `xc`, the same best-class threshold
+    #         x = torch.cat((box, conf, j.float(), mask), 1)
+    #
+    #     # Filter by class
+    #     if classes is not None:
+    #         filt = (x[:, 5:6] == classes).any(1)
+    #         x = x[filt]
+    #         if return_idxs:
+    #             xk = xk[filt]
+
     # xi: image_index,
     # x: image_prediction, 
     # xk as image_anchor_point_indexes
-    for xi, (x, xk) in enumerate(zip(det.split(counts), a.split(counts))):  # image index, (preds, preds indices)
-        # Apply constraints
-        # x[((x[:, 2:4] < min_wh) | (x[:, 2:4] > max_wh)).any(1), 4] = 0  # width-height
-        # selected_image_prediction[((selected_image_prediction[:, 2:4] < min_wh) | (selected_image_prediction[:, 2:4] > max_wh)).any(1), 4] = 0  # width-height
-        # filt: image_anchor_point_candidates
-        filt = xc[xi]  # confidence for each anchor point in an image index
-        x = x[filt] # selected image predictions 
-        if not rotated:
-            x[:, :4] = xywh2xyxy(x[:, :4])
-        if return_idxs:
-            xk = xk[filt] # selected image anchor point indexes
-
-        # If none remain process next image
-        if not x.shape[0]:
-            continue
-
-        # Detections matrix nx6 (xyxy, conf, cls)
-        # box: bounding boxes (predicted_boxes)
-        # cls: confidence scores (bounding box confidence and class score) (predicted_scores)
-        # km: class scores (predicted_km_scores)
-        # mask: points from the polyhedra mask (predicted_masks)
-        # predicted_scores: confidence map : associate to each class a confidence for the box as this class (between 0 and infnty)
-        # predicted_km_scores: class map : associate to each class a confidence that the object is of this class (between 0 and 1)
-        if use_km_scores:
-            box, cls, km, mask = x.split((4, nc, nc, extra), 1) # bounding box, confidence scores, class scores, additional data
-        else:
-            box, cls, mask = x.split((4, nc, extra), 1) # bounding box, confidence scores, additional data
-
-        if multi_label:
-            # TODO (CP/IRIT): compute BCE between predicted_scores and class_variants instead of simple predicted score
-            # indices in predicted_scores where the values are over conf_thres, i: anchor point index, j: class index  
-            # i: selected anchor points (when cls > conf_thres)
-            # j: selected confidence score (when cls > conf_thres): selected_classes
-            i, j = torch.where(cls > conf_thres)
-            selected_boxes = box[i]
-            selected_confidence = x[i, 4 + j, None]
-            selected_class = j[:, None].float()
-            selected_mask = mask[i]
-            if use_scores:
-                # TODO (CP/IRIT): select the class based on BCE between class variants from the knowledge model and class predicted scores
-                selected_scores = cls[i]
-                if use_km:
-                    if use_km_scores:
-                        selected_km_scores = km[i]
-                        # TODO (CP/IRIT): use selected class (yolo) OR variant (km)
-                        if use_variant_selection:
-                            # TODO (CP/IRIT): Compare variants with selected predicted scores to identify
-                            # my_variants = class_variants
-                            # test_bce = scores_bce(my_variants, my_variants)
-                            # selected_test_bce = torch.argmin(test_bce,1)
-                            # bce = scores_bce(class_variants, selected_scores)
-                            # selected_variant_bce = torch.unsqueeze(torch.argmin(bce,1),1)
-                            # selected_class_from_variant_bce = variant_to_class[selected_variant_bce]
-                            # test_sfe = scores_fuzzy_equiv(my_variants, my_variants)
-                            # selected_test_sfe = torch.argmax(test_sfe,1)
-                            # Remove abstract variants (without abstract variant version).
-                            # class_variants[2,2] = 0.0 # Animals
-                            # class_variants[119,58] = 0.0 # Vehicle
-                            variants_scores = scores_fuzzy_equiv(class_variants, selected_km_scores)
-                            selected_variants_scores, selected_variants = torch.max(variants_scores,1)
-                            selected_variants = selected_variants.unsqueeze(1)
-                            selected_variants_scores = selected_variants_scores.unsqueeze(1)
-                            # selected_variant_sfe = torch.unsqueeze(torch.argmax(sfe,1),1)
-                            selected_classes_from_variants = variant_to_class[selected_variants]
-                            # if use_km_metrics:
-                            #     selected_classes_from_variants = best
-                        
-                            # cpu = torch.device('cpu')
-                            # selected_variant = torch.unsqueeze(torch.argmin(bce,1),1)
-                            # variant_to_class_decoder = torch.tensor([variant_to_class[i] for i in range(len(variant_to_class))],device=selected_variant.device)
-                            # selected_class_from_variant = selected_class_from_variant_sfe
-                            # selected_class_from_variant = selected_variant.to(cpu).apply_(variant_to_class.get).to(class_variants.device)
-                            # neq_indexes, neq_values = torch.where(selected_class_from_variant != selected_class)
-                            # TODO (CP/IRIT): Duplicate bounding boxes for each class in each selected variant, keep the variant index for the fusion phase 
-                            # (CP/IRIT): size 4/box + 1/conf + 1/cls + nc/scores + 1/var + nc/km_scores + extra
-                            x = torch.cat((selected_boxes, selected_confidence, selected_classes_from_variants, selected_scores, selected_variants, selected_km_scores, selected_mask), 1) # box[i] box of the i-th prediction, selected_image_prediction[i, 4+j] score of the j-th class in the i-th prediction, j[:] class number, cls[i] scores of the i-th prediction, mask[i] extra data of the i-th prediction
-                    else: # use_km_scores
-                        # (CP/IRIT): size 4/box + 1/conf + 1/cls + 1/var + mask
-                        x = torch.cat((selected_boxes, selected_confidence, selected_class, selected_scores, selected_class, selected_mask), 1)
-                else: # use_km
-                    x = torch.cat((selected_boxes, selected_confidence, selected_class, selected_scores, selected_mask), 1)
-            else: # use_scores
-                # (CP/IRIT): size 4/box + 1/conf + 1/cls + mask
-                x = torch.cat((selected_boxes, selected_confidence, selected_class, selected_mask), 1)
-                # selected_image_prediction = torch.cat((selected_boxes, selected_confidence, selected_class, selected_scores, selected_class, selected_mask), 1) # box[i] box of the i-th prediction, selected_image_prediction[i, 4+j] score of the j-th class in the i-th prediction, j[:] class number, cls[i] scores of the i-th prediction, mask[i] extra data of the i-th prediction
-            if return_idxs:
-                xk = xk[i]
-        else:  # best class only
-            conf, j = cls.max(1, keepdim=True)  # every row already passed `xc`, the same best-class threshold
-            x = torch.cat((box, conf, j.float(), mask), 1)
-
-        # Filter by class
-        if classes is not None:
-            filt = (x[:, 5:6] == classes).any(1)
-            x = x[filt]
-            if return_idxs:
-                xk = xk[filt]
-
+    for xi, (x, xk) in enumerate(zip(detections, a.split(counts))):  # image index, (preds, preds indices)
         # Check shape
         n = x.shape[0]  # number of boxes
         if not n:  # no boxes
