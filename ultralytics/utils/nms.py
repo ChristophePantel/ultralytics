@@ -19,6 +19,7 @@ from ultralytics.utils.km import scores_fuzzy_equiv, scores_bce
 
 TORCHVISION_NMS_MIN = 128  # more boxes run torchvision's NMS kernel, imported (~1s) only when first needed
 
+
 def non_max_suppression(
     prediction,
     conf_thres: float = 0.25,
@@ -85,7 +86,7 @@ def non_max_suppression(
     # Checks
     assert 0 <= conf_thres <= 1, f"Invalid Confidence threshold {conf_thres}, valid values are between 0.0 and 1.0"
     assert 0 <= iou_thres <= 1, f"Invalid IoU {iou_thres}, valid values are between 0.0 and 1.0"
-    if isinstance(prediction, (list, tuple)):  # model in validation model, output = (inference_out, loss_out)
+    if isinstance(prediction, (list, tuple)):  # model in validation mode, output = (inference_out, loss_out)
         prediction = prediction[0]  # select only inference output (aggregated predictions for all anchor points)
     if classes is not None:
         classes = torch.tensor(classes, device=prediction.device)
@@ -94,7 +95,7 @@ def non_max_suppression(
         class_variants = class_variants.to(device=prediction.device,dtype=prediction.dtype)
     if variant_to_class is not None:
         variant_to_class = variant_to_class.to(device=prediction.device)
-   
+
     # (CP/IRIT) prediction.shape[-1]: anchor point number
     if prediction.shape[-1] == 6 or end2end:  # end-to-end model (BNC, i.e. 1,300,6) / only 6 anchor points
         # (CP/IRIT): Confidence over threshold
@@ -144,11 +145,14 @@ def non_max_suppression(
     # xc: anchor point candidates: maximum confidence is over threshold
     xc =  pred_scores.amax(1) > conf_thres  # candidates
     # xc = prediction[:, 4:mi].amax(1) > conf_thres  # candidates
-    pred_scores = pred_scores.transpose(-1, -2)  # shape(1,84,6300) to shape(1,6300,84)
+    prediction = prediction.transpose(-1, -2)  # shape(1,84,6300) to shape(1,6300,84)
     b, a = xc.nonzero(as_tuple=True)  # image and anchor index of every candidate in the batch
     # One NMS call for the whole batch, bounded by its suppression-mask memory
     batched = bs > 1 and not (rotated or multi_label) and xc.is_cuda and TORCH_1_13 and len(b) <= min(max_nms, 8192)
-    box, cls, mask = prediction[b, a].split((4, nc, extra), 1)
+    if use_km_scores:
+        box, cls, km_scores, mask = prediction[b, a].split((4, nc, nc, extra), 1)
+    else:
+        box, cls, mask = prediction[b, a].split((4, nc, extra), 1)
     if multi_label:
         i, j = torch.where(cls > conf_thres)
         box, conf, mask, b, a = box[i], cls[i, j], mask[i], b[i], a[i]

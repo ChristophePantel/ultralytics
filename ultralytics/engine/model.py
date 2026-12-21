@@ -658,7 +658,7 @@ class Model(torch.nn.Module):
         # (CP/IRIT): Inherit the args from the model being validated.
         if kwargs.get("data") is None:
             kwargs["data"] = self._val_data()
-        args = {**self.model.args, **custom, **kwargs, "mode": "val", **self.overrides}  # highest priority args on the right
+        args = {**self.model.args, **self.overrides, **custom, **kwargs, "mode": "val"}  # highest priority args on the right
 
         validator = (validator or self._smart_load("validator"))(args=args, _callbacks=self.callbacks)
         validator(model=self.model)
