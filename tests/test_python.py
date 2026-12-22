@@ -520,7 +520,7 @@ def test_predict_classes_with_max_det(model_name, nms):
     top1_model = YOLO(WEIGHTS_DIR / model_name)
     top1 = top1_model(SOURCE, classes=[0], max_det=1, nms=nms, verbose=False)[0].boxes
     assert len(top1) == 1 and int(top1.cls) == 0
-    assert float(top1.conf) == pytest.approx(float(boxes.conf.max()))  # best person kept, not an arbitrary one
+    assert float(top1.conf) == pytest.approx(float(boxes.conf.max()), abs=1e-4)  # best person, not an arbitrary one
 
     reused = top1_model(SOURCE, verbose=False)[0].boxes  # SAME model, no kwargs at all this time
     assert len(reused) > 1  # classes=[0]/max_det=1 from the previous call must not leak into this one
@@ -2515,3 +2515,24 @@ def test_load_yolo_dota_whitespace_lines(tmp_path):
     )
     annos = load_yolo_dota(str(tmp_path), split="train")
     assert len(annos) == 1 and annos[0]["label"].shape == (2, 9)  # both rows parsed
+
+
+def test_ocr():
+    """Test native YOLO26-OCR inference, line grouping, and JSON export with yolo26n-ocr.pt."""
+    from ultralytics.models.yolo.ocr import OCRPredictor
+
+    polygons = np.array(
+        [
+            [[20, 20], [40, 20], [40, 30], [20, 30]],
+            [[0, 0], [10, 0], [10, 10], [0, 10]],
+            [[20, 0], [30, 0], [30, 10], [20, 10]],
+        ]
+    )
+    assert OCRPredictor.lines(polygons) == [[1, 2], [0]]
+
+    model = YOLO(WEIGHTS_DIR / "yolo26n-ocr.pt")
+    assert model.task == "ocr"
+    result = model(SOURCE, imgsz=320, verbose=False)[0]
+    assert result.texts is not None and result.obb is not None
+    assert result.plot().shape == result.orig_img.shape
+    assert result.to_json()

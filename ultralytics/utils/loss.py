@@ -21,7 +21,7 @@ from ultralytics.utils.tal import (
     dist2rbox,
     make_anchors,
 )
-from ultralytics.utils.torch_utils import autocast, interpolate_bilinear
+from ultralytics.utils.torch_utils import TORCH_1_9, autocast, interpolate_bilinear
 
 from ultralytics.utils import km
 
@@ -579,6 +579,18 @@ class v8DetectionLoss:
         self.bbox_loss = BboxLoss(m.reg_max).to(device)
         # TODO(CP/IRIT): Add knowledge model control
         self.proj = torch.arange(m.reg_max, dtype=torch.float, device=device)
+        self._anchors = {}
+
+    def _cached_anchors(self, feats: list[torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return cached anchor points and stride tensors for the current feature shapes, dtype, and device."""
+        f0 = feats[0]
+        key = (f0.dtype, f0.device, *[f.shape[2:] for f in feats])
+        if (anchors := self._anchors.get(key)) is None:
+            if len(self._anchors) >= 64:
+                self._anchors.clear()
+            with torch.inference_mode(False) if TORCH_1_9 else torch.no_grad():
+                self._anchors[key] = anchors = make_anchors(feats, self.stride, 0.5)
+        return anchors
 
     def preprocess(self, targets: torch.Tensor, batch_size: int, scale_tensor: torch.Tensor) -> torch.Tensor:
         """Pad targets into a (batch_size, max_targets, 5) tensor of class and pixel xyxy boxes per image."""
@@ -650,10 +662,11 @@ class v8DetectionLoss:
             preds["boxes"].permute(0, 2, 1).contiguous(),
             preds["scores"].permute(0, 2, 1).contiguous(),
         )
+
         if self.use_km_scores:
             pred_km_scores = preds["km_scores"].permute(0, 2, 1).contiguous() # (CP/IRIT): Add knowledge model class scores
-        # anchor points from the first stride, then the second, etc
-        anchor_points, stride_tensor = make_anchors(preds["feats"], self.stride, 0.5)
+
+        anchor_points, stride_tensor = self._cached_anchors(preds["feats"])
 
         dtype = pred_scores.dtype
         batch_size = pred_scores.shape[0]
@@ -1129,7 +1142,7 @@ class PoseLoss26(v8PoseLoss):
         loss = torch.zeros(
             6 if self.rle_loss else 5, device=self.device
         )  # box, kpt_location, kpt_visibility, cls, dfl[, rle]
-        anchor_points, stride_tensor = make_anchors(preds["feats"], self.stride, 0.5)
+        anchor_points, stride_tensor = self._cached_anchors(preds["feats"])
         batch_size = pred_kpts.shape[0]
         imgsz = torch.tensor(preds["feats"][0].shape[2:], device=self.device, dtype=pred_kpts.dtype) * self.stride[0]
 
@@ -1343,7 +1356,7 @@ class v8OBBLoss(v8DetectionLoss):
             preds["scores"].permute(0, 2, 1).contiguous(),
             preds["angle"].permute(0, 2, 1).contiguous(),
         )
-        anchor_points, stride_tensor = make_anchors(preds["feats"], self.stride, 0.5)
+        anchor_points, stride_tensor = self._cached_anchors(preds["feats"])
         batch_size = pred_angle.shape[0]  # batch size
 
         dtype = pred_scores.dtype

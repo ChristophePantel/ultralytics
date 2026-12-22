@@ -132,6 +132,12 @@ class DetectionValidator(BaseValidator):
 
         return batch
 
+    @staticmethod
+    def _driveless(im_file: str) -> Path:
+        """Return the image path with any Windows drive as its top folder, so images on two drives share a root."""
+        drive, path = os.path.splitdrive(Path(im_file).absolute())  # C: or \\server\share, empty on Linux and macOS
+        return Path(drive.strip("\\:") + path)
+
     def init_metrics(self, model: torch.nn.Module) -> None:
         """Initialize evaluation metrics for YOLO detection validation.
 
@@ -143,7 +149,7 @@ class DetectionValidator(BaseValidator):
                 if LOCAL_RANK in {-1, 0}:
                     for f in (self.save_dir / "labels").glob("*.txt"):
                         f.unlink(missing_ok=True)
-        self.label_root = os.path.commonpath([Path(f).absolute().parent for f in self.dataloader.dataset.im_files])
+        self.label_root = os.path.commonpath([self._driveless(f).parent for f in self.dataloader.dataset.im_files])
         if not self.training:
             self._check_max_det(self.args, {self.args.split or "val": self.dataloader.dataset})
         val = self.data.get(self.args.split, "")  # validation path
@@ -421,6 +427,7 @@ class DetectionValidator(BaseValidator):
                     "conf": predn["conf"].cpu().numpy(),
                     "pred_cls": predn["cls"].cpu().numpy(),
                 }
+
             # TODO (CP/IRIT): Add the target variant.
             if self.use_scores:
                 stat["target_scores"] = scores
@@ -431,26 +438,24 @@ class DetectionValidator(BaseValidator):
                         stat["pred_km_scores"] = predn["km_scores"].cpu().numpy() if has_pred else np.zeros((0,class_number))
                         if self.use_variant_selection:
                             stat["pred_variant"] = predn["variant"].cpu().numpy() if has_pred else np.zeros(0)
+
+            im_name = self._driveless(pbatch["im_file"]).relative_to(self.label_root)  # split-relative image path
             self.metrics.update_stats(
                 {
                     **stat,
                     "target_img": np.unique(stat["target_cls"]),
-                    "im_name": Path(pbatch["im_file"]).absolute().relative_to(self.label_root).as_posix(),
+                    "im_name": im_name.as_posix(),
                 }
             )
             if self.args.plots:
                 self.confusion_matrix.process_batch(predn, pbatch, conf=self.args.conf)
                 if self.args.visualize:
                     self.confusion_matrix.plot_matches(
-                        batch["img"][si],
-                        Path(pbatch["im_file"]).absolute().relative_to(self.label_root),
-                        self.save_dir,
-                        self.args.show_labels,
-                        self.args.show_conf,
+                        batch["img"][si], im_name, self.save_dir, self.args.show_labels, self.args.show_conf
                     )
 
             if self.args.save_txt and has_pred:  # flatten the split-relative path to avoid filename collisions
-                name = "_".join(Path(pbatch["im_file"]).absolute().relative_to(self.label_root).with_suffix("").parts)
+                name = "_".join(im_name.with_suffix("").parts)
                 self.save_one_txt(
                     predn_scaled, self.args.save_conf, pbatch["ori_shape"], self.save_dir / "labels" / f"{name}.txt"
                 )
