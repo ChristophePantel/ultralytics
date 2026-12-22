@@ -246,7 +246,7 @@ class Model(torch.nn.Module):
         self.model.task = self.task
         self.model_name = cfg
 
-    def _load(self, weights: str, task: str | None = None) -> None:
+    def _load(self, weights: str, task: str | None = None, **kwargs : dict) -> None: # (CP/IRIT): Add open configuration parameters
         """Load a model from a checkpoint file or initialize it from a weights file.
 
         This method handles loading models from either .pt checkpoint files or other weight file formats. It sets up the
@@ -284,6 +284,12 @@ class Model(torch.nn.Module):
                 self.overrides["imgsz"] = max(ast.literal_eval(str(imgsz)))
         self.overrides["model"] = model_uri if str(model_uri).lower().startswith("ul://") else weights
         self.overrides["task"] = self.task
+        if "use_scores" in kwargs:
+            self.overrides["use_scores"] = kwargs["use_scores"]
+            if "use_km" in kwargs:
+                self.overrides["use_km"] = kwargs["use_km"]
+                if "use_km_scores" in kwargs:
+                    self.overrides["use_km_scores"] = kwargs["use_km_scores"]
         self.model_name = weights
 
     def _check_is_pytorch_model(self) -> None:
