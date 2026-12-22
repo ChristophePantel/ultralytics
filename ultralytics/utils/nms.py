@@ -147,6 +147,8 @@ def non_max_suppression(
     # xc = prediction[:, 4:mi].amax(1) > conf_thres  # candidates
     prediction = prediction.transpose(-1, -2)  # shape(1,84,6300) to shape(1,6300,84)
     b, a = xc.nonzero(as_tuple=True)  # image and anchor index of every candidate in the batch
+    if b.shape[0] > 0:
+        pass
     # One NMS call for the whole batch, bounded by its suppression-mask memory
     batched = bs > 1 and not (rotated or multi_label) and xc.is_cuda and TORCH_1_13 and len(b) <= min(max_nms, 8192)
     if use_km_scores:
@@ -308,8 +310,6 @@ def non_max_suppression(
         n = x.shape[0]  # number of boxes
         if not n:  # no boxes
             continue
-        else:
-            pass
         if n > max_nms:  # excess boxes
             filt = x[:, 4].argsort(descending=True)[:max_nms]  # sort by confidence and remove excess boxes
             x, xk = x[filt], xk[filt]
