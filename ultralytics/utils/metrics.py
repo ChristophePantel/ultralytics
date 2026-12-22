@@ -514,7 +514,7 @@ class ConfusionMatrix(DataExportMixin):
                 mAP50. This is a matching threshold, not the NMS `iou` argument.
 
         Notes:
-            Matching is greedy and one-to-one: each detection claims its best unclaimed ground truth at or above
+            Matching is greedy and one-to-one: each detection claims its best unclaimed ground truth above
             `iou_thres` in descending confidence order, the same policy the detection validator applies, but
             class-agnostic so cross-class confusions are still counted.
         """
@@ -527,7 +527,7 @@ class ConfusionMatrix(DataExportMixin):
             # Initialize storage for True Positives, False Positives, False Negatives, and Ground Truth
             # self.matches is a dict with {"TP": defaultdict(list),"FP": defaultdict(list),"FN": defaultdict(list),"GT": defaultdict(list)}
             # and self.matches["TP"] = {"bboxes": [...], "cls": [...],"conf": [...],"masks": [...]}
-            self.matches = {k: defaultdict(list) for k in {"TP", "FP", "FN", "GT"}}
+            self.matches = {k: defaultdict(list) for k in ("TP", "FP", "FN", "GT")}
             # store all ground-truth objects
             for i in range(gt_cls.shape[0]):
                 self._append_matches("GT", batch, i)  # store GT
@@ -583,10 +583,10 @@ class ConfusionMatrix(DataExportMixin):
 
         iou = iou.cpu().numpy()
         gt_match = np.full(len(gt_classes), -1)
-        candidates = np.flatnonzero((iou > 0 if iou_thres <= 0 else iou >= iou_thres).any(0))
+        candidates = np.flatnonzero((iou > iou_thres).any(0))
         for det_idx in candidates[np.argsort(-detections["conf"].cpu().numpy()[candidates], kind="stable")]:
             gt_idx = iou[:, det_idx].argmax()
-            if (overlap := iou[gt_idx, det_idx]) > 0 and overlap >= iou_thres:  # zero marks claimed targets
+            if iou[gt_idx, det_idx] > iou_thres:
                 gt_match[gt_idx] = det_idx
                 iou[gt_idx] = 0
         matched_det = set(gt_match[gt_match >= 0].tolist())
@@ -1445,7 +1445,7 @@ class DetMetrics(SimpleClass, DataExportMixin):
     def is_compatible(self, a, b):
         return (a == b)   
 
-    def clear_stats(self) -> None:
+    def clear_stats(self):
         """Clear the stored statistics."""
         self.stats.pop("image_id", None)
         self.stats.pop("target_cls_p", None)

@@ -68,9 +68,9 @@ class TaskAlignedAssigner(nn.Module):
         self.topk = topk
         self.topk2 = topk2 or topk
         self.num_classes = num_classes
-        self.use_scores = use_scores
         
         # (CP/IRIT) : add use_km scores and use_variant selection parameters
+        self.use_scores = use_scores
         self.use_km = use_km
         self.use_km_scores = use_km_scores
         self.use_variant_selection = use_variant_selection

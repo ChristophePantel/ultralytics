@@ -139,6 +139,7 @@ class BaseValidator:
         self.stats = None
         self.confusion_matrix = None
         self.nc = None
+
         # (CP/IRIT) start: inherit knowledge model configuration parameters
         self.use_scores = getattr(self.args, 'use_scores', False)
         self.use_km = self.use_scores and getattr(self.args, 'use_km', False)
@@ -153,6 +154,7 @@ class BaseValidator:
         # (CP/IRIT) end: inherit knowledge model configuration parameters
         # (CP/IRIT): Adding no detection metrics
         self.no_detection = None
+
         self.iouv = None
         self.jdict = None
         self.speed = {"preprocess": 0.0, "inference": 0.0, "loss": 0.0, "postprocess": 0.0}
@@ -423,57 +425,9 @@ class BaseValidator:
             (torch.Tensor): Boolean correct tensor of shape (N, T) for T IoU thresholds (10 by default).
             DONE (CP/IRIT): Indicates if the prediction is correct (both the class and the bounding box) for a given IoU thresholds
         """
-
-    # (CP/IRIT) start oldies
-        # Dx10 matrix, where D - detections, 10 - IoU thresholds
-        # TODO (CP/IRIT): use an integer instead of a boolean (ground truth number or -1 for background
-        # correct = np.zeros((pred_classes.shape[0], self.iouv.shape[0])).astype(bool)
-    # (CP/IRIT) end oldies
-
         # LxD matrix where L - labels (rows), D - detections (columns)
-
-    # (CP/IRIT) start oldies
-        # TODO (CP/IRIT): Replace with multiclass comparaison using bce between true scores and predicted scores.
-        # TODO (CP/IRIT): Replace with class vectors instead of simple class
-        # Has the ground truth class been correctly predicted ?
-        # TODO (CP/IRIT): Must integrate the class compatibility threshold
-        # if self.use_km_metrics:
-        #    compatibility_matrix_tensor = torch.from_numpy(compatibility_matrix).to(pred_classes.device)
-        #    distances = compatibility_matrix_tensor[pred_classes.int(),true_classes[:, None].int()]
-        #    (values,indices) = torch.min(distances,0)
-        #    correct_class = distances <= compatibility_threshold
-        # else:
-        #    correct_class = true_classes[:, None] == pred_classes
-        # Only keeps the IoU of correct classes (set the incorrect ones to 0)
-        # iou = iou * correct_class  # zero out the wrong classes
-        # iou = iou.cpu().numpy()
-    # (CP/IRIT) end oldies
         iou = (iou * (true_classes[:, None] == pred_classes)).cpu().numpy()
         thresholds = self.iouv.cpu().numpy()
-    # (CP/IRIT) start oldies
-        # if use_scipy:
-            # Iterates over IoU thresholds
-        #    for i, threshold in enumerate(thresholds):
-        #        cost_matrix = iou * (iou >= threshold)
-        #        if cost_matrix.any():
-        #            labels_idx, detections_idx = linear_sum_assignment(-cost_matrix)  # negate to maximize IoU
-        #            valid = cost_matrix[labels_idx, detections_idx] > 0
-        #            if valid.any():
-        #                if self.use_km_metrics:
-        #                    # sets the values to the ground truth class (and keeps -1 when the class is incorrect or the predicted bounding box does not fit the ground truth bounding box
-        #                    correct[detections_idx[valid], i] = labels_idx[valid]
-        #                else:
-        #                    correct[detections_idx[valid], i] = True
-        # else:
-            # TODO (CP/IRIT): Check that code with respect to previous versions.
-            # if self.use_km_metrics:
-        #    matched = np.zeros((iou.shape[0], len(thresholds)), dtype=bool)  # targets claimed at each threshold
-        #    for j in np.flatnonzero((iou >= thresholds.min()).any(0)):  # detections in descending confidence order
-        #        available = np.where(matched, 0, iou[:, j, None])  # IoU with each unclaimed target per threshold
-        #        k = available.argmax(0)  # best unclaimed target per threshold
-        #        correct[j] = available[k, range(len(thresholds))] >= thresholds
-        #        matched[k, range(len(thresholds))] |= correct[j]
-    # (CP/IRIT) end oldies
         if not use_scipy:
             return torch.from_numpy(_match_iou(iou, thresholds))
         correct = np.zeros((len(pred_classes), len(thresholds)), dtype=bool)

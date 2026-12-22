@@ -104,7 +104,7 @@ class DetectionPredictor(BasePredictor):
             max_det=self.args.max_det if classes is self.args.classes else 1 << 30,
             # TODO (CP/IRIT): transmit the class variants from the model
             use_scores = self.use_scores,
-            use_km =self.use_km,
+            use_km = self.use_km,
             use_km_scores = self.use_km_scores,
             use_variant_selection = self.use_variant_selection,
             # TODO (CP/IRIT): Why is nc set to 0 for detection ?
@@ -114,8 +114,8 @@ class DetectionPredictor(BasePredictor):
             return_idxs=save_feats,
             candidates=candidates,
              # TODO (CP/IRIT): transmit the class variants from the model
-            class_variants=self.class_variants,
-            variant_to_class=self.variant_to_class,
+            class_variants = self.class_variants,
+            variant_to_class = self.variant_to_class,
         )
         if classes is not self.args.classes and max(map(len, preds)) > self.args.max_det:  # cap as filtered NMS does
             for i, p in enumerate(preds):

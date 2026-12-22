@@ -285,8 +285,8 @@ class DetectionValidator(BaseValidator):
             use_km_scores = getattr(self, 'use_km_scores', False),
             use_variant_selection = self.use_variant_selection,
             # TODO (CP/IRIT): transmit the class variants from the model
-            class_variants=getattr(self, 'class_variants',None),
-            variant_to_class=getattr(self, 'variant_to_class',None),
+            class_variants = getattr(self, 'class_variants',None),
+            variant_to_class = getattr(self, 'variant_to_class',None),
         )
         # Split results field by field
         if outputs[0].shape[0] != 0:
@@ -377,7 +377,7 @@ class DetectionValidator(BaseValidator):
             cls = pbatch["cls"].cpu().numpy()
             if self.use_scores:
                 scores = pbatch["scores"].cpu().numpy()
-                class_number = scores.shape[1]
+                class_number = scores.shape[0]
                 if self.use_km:
                     variant = pbatch["variant"].cpu().numpy()
 
@@ -423,14 +423,14 @@ class DetectionValidator(BaseValidator):
                 }
             # TODO (CP/IRIT): Add the target variant.
             if self.use_scores:
-                stats["target_scores"] = scores
-                stats["pred_scores"] = np.zeros((0,class_number)) if no_pred else predn["scores"].cpu().numpy()
+                stat["target_scores"] = scores
+                stat["pred_scores"] = predn["scores"].cpu().numpy() if has_pred else np.zeros((0,class_number)) 
                 if self.use_km:
-                    stats["target_variant"] = variant
+                    stat["target_variant"] = variant
                     if self.use_km_scores:
-                        stats["pred_km_scores"] = np.zeros((0,class_number)) if no_pred else predn["km_scores"].cpu().numpy()
+                        stat["pred_km_scores"] = predn["km_scores"].cpu().numpy() if has_pred else np.zeros((0,class_number))
                         if self.use_variant_selection:
-                            stats["pred_variant"] = np.zeros(0) if no_pred else predn["variant"].cpu().numpy()
+                            stat["pred_variant"] = predn["variant"].cpu().numpy() if has_pred else np.zeros(0)
             self.metrics.update_stats(
                 {
                     **stat,
@@ -556,9 +556,6 @@ class DetectionValidator(BaseValidator):
             (dict[str, np.ndarray]): Dictionary containing 'tp' key with correct prediction matrix of shape (N, 10) for
                 10 IoU levels.
         """
-        print(batch["cls"].shape, preds["cls"].shape)
-        if preds["cls"].shape[0] != 0:
-            pass
         if batch["cls"].shape[0] == 0 or preds["cls"].shape[0] == 0:
             return {"tp": np.zeros((preds["cls"].shape[0], self.niou), dtype=bool)}
         iou = box_iou(batch["bboxes"], preds["bboxes"])

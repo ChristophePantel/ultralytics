@@ -845,9 +845,7 @@ class BNContrastiveHead(nn.Module):
 class RepBottleneck(Bottleneck):
     """Rep bottleneck."""
 
-    def __init__(
-        self, c1: int, c2: int, shortcut: bool = True, g: int = 1, k: tuple = (3, 3), e: float = 0.5, **kwargs # (CP/IRIT): Add open configuration parameters
-    ):
+    def __init__(self, c1: int, c2: int, shortcut: bool = True, g: int = 1, k: tuple = (3, 3), e: float = 0.5, **kwargs): # (CP/IRIT): Add open configuration parameters
         """Initialize RepBottleneck.
 
         Args:

@@ -603,14 +603,7 @@ class v8DetectionLoss:
         return out
 
     def bbox_decode(self, anchor_points: torch.Tensor, pred_dist: torch.Tensor) -> torch.Tensor:
-        """Decode predicted object bounding box coordinates from anchor points and distribution.
-        
-        Args:
-            anchor_points (Tensor[]):
-            pred_dist (Tensor[]):
-        
-        Returns:
-        """
+        """Decode predicted object bounding box coordinates from anchor points and distribution."""
         if self.use_dfl:
             # Distributed Focal Loss
             b, a, c = pred_dist.shape  # batch, anchors, channels
@@ -622,7 +615,7 @@ class v8DetectionLoss:
         return dist2bbox(pred_dist, anchor_points, xywh=False)
 
     def get_assigned_targets_and_loss(
-            self, preds: dict[str, torch.Tensor], batch: dict[str, Any], **assign_kwargs
+        self, preds: dict[str, torch.Tensor], batch: dict[str, Any], **assign_kwargs
     ) -> tuple:
         """Calculate the box, cls, and dfl losses multiplied by batch size and return them with the assigned targets 
         foreground mask and target indices.

@@ -8,6 +8,7 @@ from .train import YOLOEPETrainer, YOLOETrainer, YOLOETrainerFromScratch, YOLOEV
 class YOLOESegTrainer(YOLOETrainer, SegmentationTrainer):
     """Trainer class for YOLOE segmentation models."""
 
+
 class YOLOEPESegTrainer(SegmentationTrainer):
     """Fine-tune YOLOE segmentation models in linear probing way."""
 

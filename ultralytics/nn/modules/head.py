@@ -118,16 +118,19 @@ class Detect(nn.Module):
         self.nc = nc  # number of classes
         self.nl = len(ch)  # number of detection layers
         self.reg_max = reg_max  # DFL channels
+
         # (CP/IRIT) start: Add knowledge models configuration parameters
         self.use_scores = kwargs.get("use_scores",False)
         self.use_km = self.use_scores and kwargs.get("use_km",False)
         self.use_km_scores = self.use_km and kwargs.get("use_km_scores",False)
         # (CP/IRIT) end: Add knowledge models configuration parameters
+
         # (CP/IRIT): Add the pure class scores needed for the Knowledge Model loss and inference functions
         if self.use_km_scores:
             self.no = 2 * nc + self.reg_max * 4  # number of outputs per anchor
         else:
             self.no = nc + self.reg_max * 4  # number of outputs per anchor
+
         self.stride = torch.zeros(self.nl)  # strides computed during build
         c2, c3 = max((16, ch[0] // 4, self.reg_max * 4)), max(ch[0], min(self.nc, 100))  # channels
         # cv2 predicts the bounding boxes coordinates
@@ -285,22 +288,6 @@ class Detect(nn.Module):
                 b[-1].bias.data[: self.nc] = math.log(
                     5 / self.nc / (640 / self.stride[i]) ** 2
                 )  # cls (.01 objects, 80 classes, 640 img)
-        if self.end2end:
-            if self.use_km_scores:
-                for i, (a, b, c) in enumerate(zip(self.one2one["box_head"], self.one2one["cls_head"], self.one2one["km_head"])):  # from
-                    a[-1].bias.data[:] = 2.0  # box
-                    b[-1].bias.data[: self.nc] = math.log(
-                        5 / self.nc / (640 / self.stride[i]) ** 2
-                    )  # cls (.01 objects, 80 classes, 640 img)
-                    c[-1].bias.data[: self.nc] = math.log(
-                        5 / self.nc / (640 / self.stride[i]) ** 2
-                    )  # cls (.01 objects, 80 classes, 640 img)
-            else:
-                for i, (a, b) in enumerate(zip(self.one2one["box_head"], self.one2one["cls_head"])):  # from
-                    a[-1].bias.data[:] = 2.0  # box
-                    b[-1].bias.data[: self.nc] = math.log(
-                        5 / self.nc / (640 / self.stride[i]) ** 2
-                    )  # cls (.01 objects, 80 classes, 640 img)
 
     def decode_bboxes(
         self, bboxes: torch.Tensor, anchors: torch.Tensor, angle: torch.Tensor | None = None
@@ -953,6 +940,8 @@ class Depth(nn.Module):
         depth = torch.exp(self.cal_a * out + self.cal_b)
         if self.export:  # same align_corners=True resize as the depth loss, calibration and validator
             depth = F.interpolate(depth, scale_factor=4.0, mode="bilinear", align_corners=True)
+            if self.format == "litert":  # no-op ReLU stops the Intel NPU compiler corrupting the final reshape
+                depth = depth.relu()
         return depth
 
 
