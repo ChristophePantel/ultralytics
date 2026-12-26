@@ -22,6 +22,7 @@ from ultralytics import RTDETR, YOLO
 from ultralytics.cfg import get_cfg
 from ultralytics.data.build import build_dataloader, load_inference_source
 from ultralytics.data.utils import check_cls_dataset, check_det_dataset, get_split_fraction
+from ultralytics.nn.tasks import _SafeLoad
 from ultralytics.utils import (
     ARM64,
     ASSETS,
@@ -269,6 +270,7 @@ def test_autobackend_memory_format(tmp_path):
     assert all(x.is_contiguous() for x in YOLO(tmp_path / "model.pt").model.parameters())
 
 
+@pytest.mark.skipif(not _SafeLoad.SUPPORTED, reason="Restricted loading requires torch>=2.6")
 def test_restricted_load_threaded():
     """Concurrent restricted loads share one process-wide allow-list and must not strip each other's entries."""
     import pathlib
@@ -304,6 +306,7 @@ def test_temporary_modules_restores_preexisting_alias():
         sys.modules.pop(fresh_alias, None)
 
 
+@pytest.mark.skipif(not _SafeLoad.SUPPORTED, reason="Restricted loading requires torch>=2.6")
 @pytest.mark.parametrize("fused", [False, True])
 def test_restricted_load_criterion(tmp_path, fused):
     """Legacy criterion metadata and fused forward bindings survive restricted checkpoint round trips."""
@@ -792,7 +795,7 @@ def test_kalman_update_keeps_covariance_symmetric():
 
 @pytest.mark.parametrize("tracker_type", ["botsort", "deepocsort", "tracktrack", "ultralytics-tracker"])
 def test_track_reid_auto_user_detections(tracker_type):
-    """Native ReID (model='auto') must degrade to motion-only with user-supplied detections, not encode the raw frame."""
+    """Native ReID (model='auto') must track user-supplied detections cleanly without encoding raw frame rows."""
     from ultralytics.engine.results import Boxes
     from ultralytics.trackers.track import TRACKER_MAP
     from ultralytics.utils import ROOT, YAML, IterableSimpleNamespace
@@ -815,8 +818,6 @@ def test_track_reid_auto_user_detections(tracker_type):
         forecast = tracker.estimate(ids[0], last + 0.5)
         assert all((forecast[i] > now[i]).all() for i in (1, 3))
         tracker.update(missing, dt=1.1)
-        for _ in range(2):
-            assert not len(tracker.update(boxes, feats=feats, dt=0.1))
         assert tracker.update(boxes, feats=feats, dt=0.1)[:, 4].tolist() == ids
         smoothed = tracker.estimate(ids[0], last + 0.5)
         assert all((smoothed[i] < forecast[i]).all() for i in (1, 3))
@@ -836,11 +837,11 @@ def test_track_reid_auto_user_detections(tracker_type):
         # A weak observation at the old location must not take a fast-moving track's ID, even with a duplicate.
         tracker.reset()
         box = [200, 175, 328, 431]
-        for _ in range(10):
-            previous = tracker.update(Boxes(torch.tensor([[*box, 0.9, 0]]), img.shape[:2]))
+        for i in range(10):  # the detected class flickers, and the wrong one comes first and last
+            previous = tracker.update(Boxes(torch.tensor([[*box, *((0.9, 0) if i % 3 else (0.8, 1))]]), img.shape[:2]))
         detections = [[295, 175, 423, 431, 0.9, 0], [318, 175, 446, 431, 0.8, 0], [*box, 0.08, 0]]
         tracks = tracker.update(Boxes(torch.tensor(detections), img.shape[:2]))
-        assert tracks[:, [4, -1]].tolist() == [[previous[0, 4], 0]]
+        assert previous[0, 6] == 0 and tracks[:, [4, 6, -1]].tolist() == [[previous[0, 4], 0, 0]]
 
 
 @pytest.mark.skipif(not ONLINE, reason="environment is offline")
@@ -1003,6 +1004,18 @@ def test_normalize_platform_uri():
     assert normalize_platform_uri(f"{base}/datasets/coco8") == "ul://glenn-jocher/datasets/coco8"
     assert normalize_platform_uri(f"{base}/project/model/") == "ul://glenn-jocher/project/model"
     assert normalize_platform_uri("coco8.yaml") == "coco8.yaml"  # non-Platform inputs unchanged
+
+
+def test_check_file_hugging_face(tmp_path):
+    """Test hf:// URIs and page URLs resolve to one local file per repository, as many share names like best.pt."""
+    file = tmp_path / "owner" / "repo" / "best.pt"
+    file.parent.mkdir(parents=True)
+    file.touch()
+    for uri in "hf://owner/repo/best.pt", "https://huggingface.co/owner/repo/blob/main/best.pt":
+        assert checks.check_file(uri, download_dir=tmp_path) == str(file)
+    for uri in "hf://owner/repo", "hf://owner/repo/", "hf://owner/repo/..", "hf://owner/repo/../../best.pt":
+        with pytest.raises(ValueError):
+            checks.check_file(uri, download_dir=tmp_path)
 
 
 def test_convert_signed_ndjson(monkeypatch):
@@ -1771,9 +1784,12 @@ def test_rtdetr_remap_cls_by_names():
         "score_head.bias": torch.tensor([10.0, 20.0]),
         "decoder.denoising_class_embed.weight": torch.full((2, 4), 9.0),
     }
-    tgt = SimpleNamespace(names={0: "person", 1: "bird", 2: "airplane"}, state_dict=lambda: dst_state)
+    tgt = object.__new__(RTDETRDetectionModel)
+    torch.nn.Module.__init__(tgt)
+    tgt.names = {0: "person", 1: "bird", 2: "airplane"}
+    tgt.state_dict = lambda: dst_state
     src = SimpleNamespace(names={0: "bird", 1: "person"})  # inverted order to exercise the row-index mapping
-    n = RTDETRDetectionModel._remap_cls_by_names(tgt, csd, src, verbose=False)
+    n = tgt._remap_cls_by_names(csd, src, verbose=False)
     assert n == 3  # score_head.weight + score_head.bias + denoising_class_embed remapped
     assert dst_state["score_head.weight"][0, 0].item() == 2.0  # 'person' <- src[1]
     assert dst_state["score_head.weight"][1, 0].item() == 1.0  # 'bird' <- src[0]
@@ -2400,6 +2416,12 @@ def test_yoloe_visual_prompt_verbose_false(capfd):
     assert "Ultralytics" not in output
     assert model.task == "segment" and results[0].masks is not None
 
+    # Classes keep their IDs when their examples are in different reference images
+    pe = model.model.pe[:, 0]
+    visuals = {"bboxes": [visuals["bboxes"], np.array([[20, 220, 805, 760]])], "cls": [np.array([1]), np.array([0])]}
+    results = model.predict(SOURCE, refer_image=[SOURCE, SOURCE], visual_prompts=visuals, verbose=False)
+    assert len(results[0].names) == 2 and torch.allclose(model.model.pe[:, 1], pe)
+
 
 def test_yolov10():
     """Test YOLOv10 model training, validation, and prediction functionality."""
@@ -2517,8 +2539,8 @@ def test_load_yolo_dota_whitespace_lines(tmp_path):
     assert len(annos) == 1 and annos[0]["label"].shape == (2, 9)  # both rows parsed
 
 
-def test_ocr():
-    """Test native YOLO26-OCR inference, line grouping, and JSON export with yolo26n-ocr.pt."""
+def test_ocr(tmp_path):
+    """Test native YOLO26-OCR inference, line grouping, checkpoint metadata, and JSON export with yolo26n-ocr.pt."""
     from ultralytics.models.yolo.ocr import OCRPredictor
 
     polygons = np.array(
@@ -2532,6 +2554,11 @@ def test_ocr():
 
     model = YOLO(WEIGHTS_DIR / "yolo26n-ocr.pt")
     assert model.task == "ocr"
+    assert model.ckpt.get("format") == "yolo26-ocr-v1"
+    assert not ({"detector", "detail_stem", "p2_lin", "head"} & model.ckpt.keys())
+    saved = tmp_path / "ocr.pt"
+    model.save(saved)
+    assert YOLO(saved).ckpt.get("format") == "yolo26-ocr-v1"
     result = model(SOURCE, imgsz=320, verbose=False)[0]
     assert result.texts is not None and result.obb is not None
     assert result.plot().shape == result.orig_img.shape

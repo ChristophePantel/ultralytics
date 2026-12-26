@@ -203,6 +203,9 @@ def modelopt_quantize_onnx(
         # On every GPU: RT-DETR's transformer, the AIFI encoder layer and the RTDETRDecoder, stays in float, attention
         # included: TensorRT 11.3 and 11.4 build it broken in INT8 (rtdetr-l 4.9-5.4 mAP), and it adds ~1-2 mAP on 11.2
         transformer = {m[1] for n in graph.node if (m := re.match(r"/model\.(\d+)/(ma|decoder)/", n.name))}
+        # YOLO12's area attention stays in float too: its Softmax feeds a MatMul directly, and ONNX Runtime then fixes that
+        # range at 0-1 instead of calibrating it, which costs YOLO12n and YOLO12s 0.2-0.3 mAP
+        area = {n.name.rpartition("/")[0] for n in graph.node if n.op_type == "MatMul" and "/Softmax_" in n.input[0]}
         modelopt_quantize(
             onnx_file,
             quantize_mode="int8",
@@ -218,6 +221,7 @@ def modelopt_quantize_onnx(
             # through, which no NMS removes (YOLO26s nms=False on TensorRT 11.5: 47.7 FP16 -> 39.8 mAP, 46.5 with it)
             nodes_to_exclude=[head_output_pattern(graph).pattern, r".*/one2one_cv3\."]
             + [rf"/model\.{i}/" for i in sorted(transformer)]
+            + [rf"{re.escape(i)}/MatMul" for i in sorted(area)]
             + ([r".*/sc/conv/Conv$"] if sm121 else []),
             # ModelOpt leaves TopK/Flatten in ORT's QDQ registry; INT8 Q/DQ on them caps end-to-end output scores
             op_types_to_exclude=["TopK", "Flatten"],
@@ -239,7 +243,9 @@ def modelopt_quantize_onnx(
     # image: unstructured noise inflates the early activations and strands the first convolutions of most models.
     im = cv2.resize(imread(ASSETS / "bus.jpg"), shape[:1:-1])[..., ::-1].transpose(2, 0, 1)  # BGR HWC to RGB CHW
     im = np.resize(im, shape[1:])  # repeat or drop channels for models that are not 3-channel
-    im = np.broadcast_to(im, shape).astype(np.float32, order="C") / 255
+    # Copies of the image add no new ranges, so a dynamic batch gets one: up to `batch` times less time and memory
+    batch = graph.input[0].type.tensor_type.shape.dim[0].dim_value or 1
+    im = np.broadcast_to(im, (batch, *shape[1:])).astype(np.float32, order="C") / 255
     onnx.save(
         autocast.convert_to_mixed_precision(
             onnx_file,
@@ -267,6 +273,7 @@ def onnx2engine(
     verbose: bool = False,
     prefix: str = "",
     profiles: dict[str, tuple] | None = None,
+    optimize: bool = False,
 ) -> str:
     """Export a YOLO model to TensorRT engine format.
 
@@ -285,6 +292,8 @@ def onnx2engine(
         prefix (str, optional): Prefix for log messages.
         profiles (dict[str, tuple] | None): Optional per-input TensorRT optimization profiles mapping input name to
             ``(min_shape, opt_shape, max_shape)``.
+        optimize (bool, optional): Build at the highest builder optimization level (5) instead of the TensorRT default
+            (3), which searches more tactics for a faster engine at the cost of a longer build.
 
     Returns:
         (str): Path to the exported engine file.
@@ -327,6 +336,11 @@ def onnx2engine(
     # Engine builder
     builder = trt.Builder(logger)
     config = builder.create_builder_config()
+    if optimize:
+        if hasattr(config, "builder_optimization_level"):  # TensorRT >= 8.6
+            config.builder_optimization_level = 5  # longer build, faster engine; TensorRT defaults to 3
+        else:
+            LOGGER.warning(f"{prefix} optimize=True requires TensorRT>=8.6 (got {trt.__version__}), ignoring.")
     workspace_bytes = int((workspace or 0) * (1 << 30))
     trt_major = int(trt.__version__.split(".", 1)[0])
     is_trt10 = trt_major >= 10
@@ -386,6 +400,7 @@ def onnx2engine(
     for out in outputs:
         LOGGER.info(f'{prefix} output "{out.name}" with shape{out.shape} {out.dtype}')
 
+    hint = ""
     if profiles:
         profile = builder.create_optimization_profile()
         for name, (mn, opt, mx) in profiles.items():
@@ -401,6 +416,7 @@ def onnx2engine(
             inp_min = tuple(d if d != -1 else lo for d, lo in zip(inp.shape, min_shape))
             inp_max = tuple(d if d != -1 else hi for d, hi in zip(inp.shape, max_shape))
             profile.set_shape(inp.name, min=inp_min, opt=shape, max=inp_max)
+            hint = f" or lower batch or imgsz: dynamic=True builds for inputs up to {inp_max}"
         config.add_optimization_profile(profile)
         if calibrate and not is_trt10:  # deprecated in TensorRT 10, causes internal errors
             config.set_calibration_profile(profile)
@@ -457,10 +473,11 @@ def onnx2engine(
             def get_batch(self, names) -> list[int] | None:
                 """Get the next batch to use for calibration, as a list of device memory pointers."""
                 try:
-                    im0s = next(self.data_iter)["img"] / 255.0
-                    im0s = im0s.to("cuda") if im0s.device.type == "cpu" else im0s
-                    return [int(im0s.data_ptr())]
+                    # Keep the active calibration batch on self so CUDA memory stays alive while TensorRT reads it
+                    self.im = next(self.data_iter)["img"].to("cuda").float() / 255.0
+                    return [int(self.im.data_ptr())]
                 except StopIteration:
+                    self.im = None
                     # Return None to signal to TensorRT there is no calibration data remaining
                     return None
 
@@ -522,7 +539,7 @@ def onnx2engine(
         engine = builder.build_engine(network, config)
         engine = None if engine is None else engine.serialize()
     if engine is None:
-        raise RuntimeError("TensorRT engine build failed, check logs for errors")
+        raise RuntimeError(f"TensorRT engine build failed, check logs for errors{hint}")
     with open(output_file, "wb") as t:
         if metadata is not None:
             meta = json.dumps(metadata)

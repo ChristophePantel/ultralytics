@@ -85,7 +85,8 @@ Your data stays in your region. Ultralytics Platform operates infrastructure in 
 {% include "macros/platform-data-regions.md" %}
 
 You select your data region during onboarding. Datasets, models, and managed training data remain in that region.
-Dedicated endpoints are deployed separately to a region you choose from the global deployment map.
+Dedicated endpoints are deployed separately to a region you choose from the global deployment map, and deploying one also
+copies the model's weights to Google Cloud storage.
 
 !!! warning "Region is Permanent"
 
@@ -125,7 +126,7 @@ flowchart TD
 
 - **Cloud Training**: Train on cloud GPUs (24 on all plans, 26 with [Pro or Enterprise](account/billing.md#plans) for B200 and B300) with real-time metrics and a live cost estimate
 - **Remote Training**: Train anywhere and stream metrics to Ultralytics Platform
-- **Advanced Settings**: Override any Ultralytics training argument from a built-in YAML editor in the training dialog
+- **Advanced Settings**: Override 50+ Ultralytics training arguments from a built-in YAML editor in the training dialog
 - **Project Organization**: Group related models, compare experiments, track activity
 - **26 Export Formats**: ONNX, TensorRT, CoreML, LiteRT, Hailo, Ascend, and more (see [supported formats](train/models.md#supported-formats))
 

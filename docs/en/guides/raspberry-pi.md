@@ -28,7 +28,7 @@ Jump to [setting up Ultralytics](#set-up-ultralytics), [exporting to ExecuTorch 
 
 ## What is Raspberry Pi?
 
-Raspberry Pi is a small, affordable, single-board computer. It has become popular for a wide range of projects and applications, from hobbyist home automation to industrial uses. [Raspberry Pi boards](https://www.ultralytics.com/partners/raspberry-pi) are capable of running a variety of operating systems, and they offer GPIO (General Purpose Input/Output) pins that allow for easy integration with sensors, actuators, and other hardware components. They come in different models with varying specifications, but they all share the same basic design philosophy of being low-cost, compact, and versatile.
+Raspberry Pi is a small, affordable, single-board computer. It has become popular for a wide range of projects and applications, from hobbyist home automation to industrial uses. Raspberry Pi boards are capable of running a variety of operating systems, and they offer GPIO (General Purpose Input/Output) pins that allow for easy integration with sensors, actuators, and other hardware components. They come in different models with varying specifications, but they all share the same basic design philosophy of being low-cost, compact, and versatile.
 
 ## Raspberry Pi Series Comparison
 
@@ -61,7 +61,7 @@ You can set up the Ultralytics package on Raspberry Pi in two ways for your next
 
 The fastest way to get started with Ultralytics YOLO26 on Raspberry Pi is to run with a pre-built Docker image for Raspberry Pi.
 
-Run the command below to pull the Docker container and run it on Raspberry Pi. This is based on the official [Python](https://hub.docker.com/_/python) `3.13-slim` image, which runs Python 3.13 on the latest Debian release.
+Run the command below to pull the Docker container and run it on Raspberry Pi. This is based on the official [Python](https://hub.docker.com/_/python) `3.14-slim` image, which runs Python 3.14 on the latest Debian release.
 
 ```bash
 t=ultralytics/ultralytics:latest-arm64

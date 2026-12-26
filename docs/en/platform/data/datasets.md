@@ -405,7 +405,7 @@ Click any image to open the fullscreen viewer with:
 - **Custom metadata**: Owners and editors can add or replace a JSON object, including nested values up to 500,000 serialized characters and top-level keys up to 128 characters
 - **Annotations**: Toggle annotation overlay visibility
 - **Class Breakdown**: Per-class label counts with color indicators
-- **Annotate**: When you have edit access, annotation controls are active immediately when the fullscreen viewer opens on desktop
+- **Annotate**: When you can edit or annotate the dataset, annotation controls are active immediately when the fullscreen viewer opens on desktop
 - **Blur faces**: Right-click the image or an annotation to [preview and apply face blurring](#blur-faces) to the image when available
 - **Rotate**: With edit access, press `R` or use the rotate button to turn the image and its annotations 90° clockwise. Platform keeps the image as first stored and renders each turn from it, so repeated turns do not degrade the image and turning back to upright restores the original. Rotation is not available for depth datasets, multispectral datasets, images stored as TIFF, or cloud storage and On Premise datasets
 - **Download**: Download the full-size image file, turned as displayed if you rotated it
@@ -525,7 +525,7 @@ The default view showing the image gallery with annotation overlays. Supports gr
 
 This tab appears when the dataset has images and its task has classes.
 
-Manage annotation classes for your dataset:
+On phone-sized screens this tab is view-only, but [Ask AI](../train/autotrain.md) can add or rename a class for you. On larger screens, manage annotation classes for your dataset:
 
 - **Class histogram**: Bar chart showing annotation count per class, sorted by frequency, with a linear/log scale toggle
 - **Class table**: Sortable, searchable table with index, name, annotation count, and image count
@@ -821,14 +821,14 @@ You can also drag and drop images onto the split filter tabs in grid view. If an
 
 ### Split Redistribution
 
-Redistribute all images across train, validation, and test splits using custom ratios:
+Redistribute images across train, validation, and test splits using custom ratios:
 
 1. In the **Images** tab, click the thin colored **split bar** directly below **All / Train / Val / Test** to open the **Redistribute Splits** dialog
 2. Adjust split percentages using any of the methods below
 3. Review the live image count preview to confirm the distribution
-4. Click **Apply** to randomly reassign all images according to your percentages
+4. Click **Apply** to randomly reassign images according to your percentages
 
-![Ultralytics Platform Datasets Split Redistribution Dialog](https://cdn.ul.run/i/9886754189f74a7c98f27b0965a76fe0.avif)<!-- screenshot -->
+![Ultralytics Platform Datasets Split Redistribution Dialog](https://cdn.ul.run/i/b2946e53712efd8c4a02e3967e76cb60.avif)<!-- screenshot -->
 
 The dialog provides three ways to set your target split ratios:
 
@@ -842,7 +842,7 @@ A live preview shows how many images will land in each split before you apply.
 
 !!! note "Class balance and duplicate images"
 
-    Redistribution shuffles all images together, so it does not keep each class's share the same across splits, and a rare class can end up with few or no validation images. For an imbalanced classification dataset, split each class locally with [`split_classify_dataset`](../../reference/data/split.md#ultralytics.data.split.split_classify_dataset), which splits every class folder at the same ratio, then upload the `train/` and `val/` folders in a [classification layout](#preparing-your-dataset). Redistribution also deletes all but one copy of an image that appears in more than one split, along with those copies' annotations, so the final counts can be lower than the preview.
+    Redistribution shuffles images without regard to class, so it does not keep each class's share the same across splits, and a rare class can end up with few or no validation images. For an imbalanced classification dataset, split each class locally with [`split_classify_dataset`](../../reference/data/split.md#ultralytics.data.split.split_classify_dataset), which splits every class folder at the same ratio, then upload the `train/` and `val/` folders in a [classification layout](#preparing-your-dataset). An image that is in more than one split stays in each of them with its annotations, and only the other images move. The final counts can differ from the preview when those copies already fill more than a split's share.
 
 !!! tip "Quick 80/20 Split"
 
@@ -863,7 +863,7 @@ Copy or move images from one dataset you can edit into another, including a data
 1. In the source dataset, right-click an image in **Grid** or **Compact** view and choose **Copy** or **Cut**, or select images in **Table** view and press `Cmd/Ctrl+C` or `Cmd/Ctrl+X`. `Esc` clears the clipboard.
 2. Open the destination dataset, right-click an image and choose **Paste**, or press `Cmd/Ctrl+V`.
 
-Pasted images keep their labels, splits, and filenames, and an image identical to one the destination already holds in the same split is skipped. **Cut** removes the pasted images from the source dataset; **Copy** leaves it unchanged. The source and destination must have the same task and compatible image channels, pose keypoint settings, and depth scale, even when the copied images have no labels. An empty destination can inherit unset image-channel and pose settings. Images cannot be pasted into a [connected dataset](#what-is-not-available-for-connected-datasets).
+Pasted images keep their labels, splits, and filenames, and an image identical to one the destination already holds in the same split is skipped, and its labels are not added to the image already there. **Cut** removes the pasted images from the source dataset; **Copy** leaves it unchanged. The source and destination must have the same task and compatible image channels, pose keypoint settings, and depth scale, even when the copied images have no labels. An empty destination can inherit unset image-channel and pose settings. Images cannot be pasted into a [connected dataset](#what-is-not-available-for-connected-datasets).
 
 Classes are matched by name, ignoring case except for one- and two-character names, and a destination without classes takes the source's class list. When a pasted image uses a class the destination does not have, the **Map classes** dialog asks you to map each such class to a dataset class or a new class, or to clear its **Include** checkbox to drop that class's labels; the images are pasted either way.
 

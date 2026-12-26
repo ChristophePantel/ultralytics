@@ -9,7 +9,7 @@ keywords: Ultralytics Platform, deployment, endpoints, YOLO, production, scaling
 
 [Ultralytics Platform](https://platform.ultralytics.com) deploys YOLO models to [dedicated endpoints](https://www.ultralytics.com/blog/dedicated-inference-endpoints-vs-shared-inference-for-deployment) in 42 global regions. Each endpoint is a single-tenant service with a unique endpoint URL and independent monitoring. The default resource size scales to zero when idle; custom sizes keep a warm instance and are billed for uptime.
 
-![Ultralytics Platform Model Deploy Tab With Region Map And Table](https://cdn.ul.run/i/6685f2d9d5c34b9d72f61263dcb6ad81.avif)<!-- screenshot -->
+![Ultralytics Platform Model Deploy Tab With Region Map And Table](https://cdn.ul.run/i/10b367836b087d68241e529da20a1257.avif)<!-- screenshot -->
 
 ## Create Endpoint
 
@@ -343,15 +343,15 @@ Authorization: Bearer YOUR_API_KEY
 ```
 
 The endpoint accepts only the key bound at creation, so **no other key opens it** — not even another active key in
-the same workspace. To control which key gets bound, deploy via the API authenticated with the workspace owner's key:
-that exact key is bound, and you already hold it. Deployments created any other way (the Platform UI, or an API call
-authenticated as a team member) bind one of the owning workspace's active keys automatically — ask the workspace owner
-for its value, since only the owner can view key values (see [API Keys](../account/api-keys.md)). Team members without the bound key can still run inference
+the same workspace. To control which key gets bound, deploy via the API authenticated with a key created in that
+workspace: that exact key is bound, and you already hold it. Deployments created any other way (the Platform UI, or an
+API call authenticated with a team member's personal key) bind one of the owning workspace's active keys automatically —
+ask a workspace owner for its value, since only owners can view key values (see [API Keys](../account/api-keys.md)). Team members without the bound key can still run inference
 through the Platform predict proxy in the browser.
 
 !!! warning "Deleting the Bound Key Does Not Lock the Endpoint"
 
-    Deleting or deactivating the bound API key does **not** revoke direct access to the endpoint — anyone holding the key string can still call the endpoint URL. What does break is the Platform predict proxy, which checks the key live and reports it as no longer available. To fully revoke access, stop or delete the deployment; after rotating keys, create the endpoint again so it binds the new key.
+    Deleting or deactivating the bound API key does **not** revoke direct access to the endpoint — anyone holding the key string can still call the endpoint URL. What does break is the Platform predict proxy and the Monitoring tab, which check the key live and report it as unavailable. To fully revoke access, delete the deployment; a stopped one accepts the key again once restarted. For a routine [key rotation](../account/api-keys.md#key-rotation), create the endpoint again through the API with the new key so it binds that key, before you revoke the old one. If the key is compromised, [revoke it first](../account/api-keys.md#regenerate-key).
 
 ### Direct Endpoint Requests
 
