@@ -16,19 +16,19 @@ keywords: Ultralytics, ultralytics.trackers.ultralytics_tracker, API reference, 
 
 <br><br><hr><br>
 
-## ::: ultralytics.trackers.ultralytics_tracker._lap_solver
-
-<br><br><hr><br>
-
-## ::: ultralytics.trackers.ultralytics_tracker._lap_assignment
-
-<br><br><hr><br>
-
 ## ::: ultralytics.trackers.ultralytics_tracker._transition
 
 <br><br><hr><br>
 
 ## ::: ultralytics.trackers.ultralytics_tracker._innovation_transition
+
+<br><br><hr><br>
+
+## ::: ultralytics.trackers.ultralytics_tracker._l2_normalize
+
+<br><br><hr><br>
+
+## ::: ultralytics.trackers.ultralytics_tracker._color_features
 
 <br><br><hr><br>
 

@@ -31,6 +31,7 @@ class TaskAlignedAssigner(nn.Module):
         stride (list): List of stride values for different feature levels.
             COMMENT (CP/IRIT): related to the FPN
         stride_val (int): Minimum ground-truth box side in select_candidates_in_gts; smaller sides are enlarged to it.
+        reg_max (int): Number of DFL bins of the head, 1 without DFL.
         eps (float): A small value to prevent division by zero.
     """
 
@@ -48,6 +49,7 @@ class TaskAlignedAssigner(nn.Module):
         use_km : bool = False, # rely on knowledge model to introduce variants (several class with 1 value in ground truth
         use_km_scores : bool = False, # predict variant score map (class score independant from confidence score)
         use_variant_selection : bool = False, # rely on variant to select the most appropriate class
+        reg_max: int = 16,
     ):
         """Initialize a TaskAlignedAssigner object with customizable hyperparameters.
 
@@ -65,6 +67,7 @@ class TaskAlignedAssigner(nn.Module):
             use_km (bool, optional): Rely on the provided knowledge model.
             use_km_scores (bool, optional): Use the class scores.
             use_variant_selection (bool, optional): Select object nature based on variant instead of class.
+            reg_max (int, optional): Number of DFL bins of the head, 1 without DFL.
         """
         super().__init__()
         self.topk = topk
@@ -82,13 +85,14 @@ class TaskAlignedAssigner(nn.Module):
         self.stride = stride if stride is not None else [8, 16, 32]
         # COMMENT (CP/IRIT): purpose ? value is twice the smallest stride or the smallest stride
         self.stride_val = self.stride[1] if len(self.stride) > 1 else self.stride[0]
+        self.reg_max = reg_max
         self.eps = eps
         self._oom_warned = False
 
     # COMMENT (CP/IRIT): Add class scores (enables both class and variant prediction)
     # TODO (CP/IRIT): rely on extra instead of additional parameters
     @torch.no_grad()
-    def forward(self, pd_scores, pd_bboxes, anc_points, gt_labels, gt_scores, gt_bboxes, mask_gt, **extra):
+    def forward(self, pd_scores, pd_bboxes, anc_points, gt_labels, gt_scores, gt_bboxes, mask_gt, anc_strides, **extra):
         """Compute the task-aligned assignment.
 
         Args:
@@ -101,6 +105,7 @@ class TaskAlignedAssigner(nn.Module):
             gt_scores (torch.Tensor): Ground truth class scores with shape (bs, n_max_boxes, num_classes).
             gt_bboxes (torch.Tensor): Ground truth boxes with shape (bs, n_max_boxes, 4).
             mask_gt (torch.Tensor): Mask for valid ground truth boxes with shape (bs, n_max_boxes, 1).
+            anc_strides (torch.Tensor): Stride of each anchor with shape (num_total_anchors,).
             **extra (torch.Tensor): Batch-first tensors passed through to `pair_overlaps`.
 
         Returns:
@@ -122,7 +127,7 @@ class TaskAlignedAssigner(nn.Module):
         # get the maximum number of boxes in an image
         self.n_max_boxes = gt_bboxes.shape[1]
         device = gt_bboxes.device
-
+        self.anc_strides = anc_strides
         # if there are no boxes, return O for all 
         if self.n_max_boxes == 0:
             return (
@@ -171,8 +176,8 @@ class TaskAlignedAssigner(nn.Module):
                 self.bs, self.n_max_boxes = bs, n_max_boxes
             if not self._oom_warned:
                 LOGGER.warning(
-                    f"CUDA out of memory in TaskAlignedAssigner with batch_size={bs} and max_num_obj={n_max_boxes}; "
-                    "retrying assignment one image at a time on GPU. Model forward batch size is unchanged."
+                    f"{mask_gt.device.type.upper()} out of memory in TaskAlignedAssigner with batch_size={bs} and "
+                    f"max_num_obj={n_max_boxes}; retrying one image at a time. Model forward batch size is unchanged."
                 )
                 self._oom_warned = True
 
@@ -481,6 +486,31 @@ class TaskAlignedAssigner(nn.Module):
 
         return result
 
+    def widen_thin_boxes(self, wh, mask_gt):
+        """Widen thin ground truth boxes in place and return the finest stride that may predict each one.
+
+        An anchor reaches reg_max - 1 strides to each side (the DFL range), so a long box needs a coarse level. The
+        centers of that level can all miss a thin box, which finer levels would then cut short. A DFL box also has to
+        contain its center, so boxes under a third of a cell thick stay on finer levels: the coarse one could more than
+        double them.
+
+        Args:
+            wh (torch.Tensor): Ground truth box sides in pixels, shape (b, n_boxes, 2), modified in place.
+            mask_gt (torch.Tensor): Mask for valid ground truth boxes, shape (b, n_boxes, 1).
+
+        Returns:
+            (torch.Tensor): Finest stride open to each box, shape (b, n_boxes, 1), or 0 for boxes that were not widened.
+        """
+        short, long = wh.amin(-1, keepdim=True), wh.amax(-1, keepdim=True)
+        stride = torch.full_like(short, self.stride[0])
+        reach = 2 * (self.reg_max - 1) or 30  # strides per box, heads without DFL also cut long boxes on fine levels
+        for fine, coarse in zip(self.stride, self.stride[1:]):
+            stride.masked_fill_((long > reach * fine) & (short > coarse / 3), coarse)
+        floor = (stride * 1.001).clamp(min=self.stride_val) * mask_gt  # over one cell, so a center is always inside
+        stride *= short < floor
+        wh.copy_(torch.maximum(wh, floor))  # no masked_fill_ on this view: wrong on MPS with torch<2.5
+        return stride
+
     def select_candidates_in_gts(self, xy_centers, gt_bboxes, mask_gt, eps=1e-9):
         """Select positive anchor centers within ground truth bounding boxes.
 
@@ -500,16 +530,16 @@ class TaskAlignedAssigner(nn.Module):
         Notes:
             - b: batch size, n_boxes: number of ground truth boxes, h: height, w: width.
             - Bounding box format: [x_min, y_min, x_max, y_max].
-            - Valid boxes with a side smaller than stride_val are enlarged to stride_val about their center.
+            - Thin boxes are first widened about their center by widen_thin_boxes.
         """
         gt_bboxes_xywh = xyxy2xywh(gt_bboxes)
-        wh = gt_bboxes_xywh[..., 2:]
+        
         # COMMENT (CP/IRIT): boxes that are smaller than the smallest stride
         # when boxes contains the point but are smaller than the stride, replace its width / length by twice the stride
         # handles boxes smaller than the strides
-        wh.masked_fill_((wh < self.stride_val) & mask_gt.bool(), self.stride_val)
+        min_stride = self.widen_thin_boxes(gt_bboxes_xywh[..., 2:], mask_gt)
 
-        # switch back to x_lt, y_lt, x_rb, y_rb to check if anchor points are including in boxes
+        # COMMENT (CP/IRIT): switch back to x_lt, y_lt, x_rb, y_rb to check if anchor points are including in boxes
         gt_bboxes = xywh2xyxy(gt_bboxes_xywh)
 
         n_anchors = xy_centers.shape[0]
@@ -520,7 +550,8 @@ class TaskAlignedAssigner(nn.Module):
         mask &= xy_centers[:, 1] - lt[..., 1] > eps
         mask &= rb[..., 0] - xy_centers[:, 0] > eps
         mask &= rb[..., 1] - xy_centers[:, 1] > eps
-        
+        mask &= self.anc_strides >= min_stride
+
         # TODO (CP/IRIT): Eliminate overlapping bounding boxes
         # Transform x_min y_min x_max y_max to x_c y_c w h to ensure that the center of the internal box is in the external box, and to introduce an error margin 
         gt_bboxes_xywh = xyxy2xywh(gt_bboxes)
@@ -533,7 +564,7 @@ class TaskAlignedAssigner(nn.Module):
         delta_bbox =  torch.cat((delta_lt,delta_rb), dim=3)
         delta_bbox_min = delta_bbox.amin(3)
         positive_delta_bbox = delta_bbox_min.gt_(eps)
-        
+
         return mask
 
     # TODO (CP/IRIT): Is it the best criteria when handling composition ?
@@ -579,20 +610,11 @@ class PoseTaskAlignedAssigner(TaskAlignedAssigner):
     so the score ranks detections by pose quality. OKS carries no scale prior, so each ground truth is only a candidate
     for anchors whose stride s satisfies ``lo * s <= sqrt(box area) <= hi * s`` (the finest and coarsest levels stay
     open below and above). Call it with ``pd_kpts`` (b, h*w, K, 2) and ``gt_kpts`` (b, max_num_obj, K, 3) in pixels and
-    ``anc_strides`` (h*w,); ground truths without visible keypoints keep the box IoU.
+    ``anc_strides`` (h*w,), and with the per-keypoint OKS ``sigmas`` (K,) set as an attribute; ground truths without
+    visible keypoints keep the box IoU.
     """
 
     level_range = (2.0, 12.0)  # (lo, hi) ground-truth size range per stride, in strides
-
-    def __init__(self, sigmas: torch.Tensor, **kwargs):
-        """Initialize with the per-keypoint OKS sigmas (K,) and the TaskAlignedAssigner arguments."""
-        super().__init__(**kwargs)
-        self.sigmas = sigmas
-
-    def forward(self, pd_scores, pd_bboxes, anc_points, gt_labels, gt_bboxes, mask_gt, anc_strides, **extra):
-        """Assign like TaskAlignedAssigner, gating candidates by the per-anchor strides ``anc_strides`` (h*w,)."""
-        self.anc_strides = anc_strides
-        return super().forward(pd_scores, pd_bboxes, anc_points, gt_labels, gt_bboxes, mask_gt, **extra)
 
     def select_candidates_in_gts(self, xy_centers, gt_bboxes, mask_gt, eps=1e-9):
         """Select anchors inside each ground-truth box on the pyramid levels that fit its size.
@@ -667,7 +689,9 @@ class SegTaskAlignedAssigner(TaskAlignedAssigner):
                 pm = crop_mask(pm.view(-1, mh, mw), boxes[s, :m].reshape(-1, 4)).view(pm.shape)
                 gm, pmt = gt_masks[o].flatten(2).to(dtype), pm.to(dtype).transpose(1, 2)
                 blk = mh * mw if proto.device.type in {"cpu", "mps"} and mh * mw <= 1 << 24 else 2048  # exact FP32 sums
-                with autocast(False):  # intersections over <=2048-pixel blocks are exact FP16 integers, unlike BF16
+                with autocast(
+                    False, device=proto.device.type
+                ):  # intersections over <=2048-pixel blocks are exact FP16 integers, unlike BF16
                     inter = sum((gm[..., k : k + blk] @ pmt[:, k : k + blk]).float() for k in range(0, mh * mw, blk))
                 union = gm.sum(-1, dtype=torch.float)[..., None] + pmt.sum(1, dtype=torch.float)[:, None] - inter
                 ious[s, :, :m] = inter / union.clamp(min=1)
@@ -695,8 +719,7 @@ class RotatedTaskAlignedAssigner(TaskAlignedAssigner):
             (torch.Tensor): Boolean mask of positive anchors with shape (b, n_boxes, h*w).
         """
         gt_bboxes_clone = gt_bboxes.clone()
-        wh = gt_bboxes_clone[..., 2:4]
-        wh.masked_fill_((wh < self.stride_val) & mask_gt.bool(), self.stride_val)
+        min_stride = self.widen_thin_boxes(gt_bboxes_clone[..., 2:4], mask_gt)
 
         # (b, n_boxes, 5) --> (b, n_boxes, 4, 2)
         corners = xywhr2xyxyxyxy(gt_bboxes_clone)
@@ -713,7 +736,8 @@ class RotatedTaskAlignedAssigner(TaskAlignedAssigner):
         # Reuse the offsets on their last read. Keep separate products so rounding at box edges stays unchanged.
         ap_dot_ab = (apx * ab[..., 0]).add_(apy * ab[..., 1])
         ap_dot_ad = apx.mul_(ad[..., 0]).add_(apy.mul_(ad[..., 1]))
-        return (ap_dot_ab >= 0) & (ap_dot_ab <= norm_ab) & (ap_dot_ad >= 0) & (ap_dot_ad <= norm_ad)  # is_in_box
+        is_in_box = (ap_dot_ab >= 0) & (ap_dot_ab <= norm_ab) & (ap_dot_ad >= 0) & (ap_dot_ad <= norm_ad)
+        return is_in_box & (self.anc_strides >= min_stride)
 
 
 def make_anchors(feats, strides, grid_cell_offset=0.5):

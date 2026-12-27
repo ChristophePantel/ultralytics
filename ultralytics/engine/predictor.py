@@ -17,6 +17,7 @@ Usage - sources:
 Usage - formats:
     $ yolo predict model=yolo26n.pt                 # PyTorch
                          yolo26n.torchscript        # TorchScript
+                         yolo26n.pt2                # ExportedProgram
                          yolo26n.onnx               # ONNX Runtime or OpenCV DNN with dnn=True
                          yolo26n_openvino_model     # OpenVINO
                          yolo26n.engine             # TensorRT
@@ -45,6 +46,8 @@ Usage - formats:
 
 from __future__ import annotations
 
+import math
+import os
 import platform
 import re
 import threading
@@ -153,6 +156,7 @@ class BasePredictor:
         add_callback: Register a new callback function.
     """
 
+    task: str | None = None
     scale_fill = False
     default_conf = 0.25
     default_iou = PREDICT_IOU
@@ -172,8 +176,19 @@ class BasePredictor:
             _callbacks (dict, optional): Dictionary of callback functions.
         """
         self.args = get_cfg(cfg, overrides)
-
-        # (CP/IRIT) start: inherit knowledge model configuration parameters
+        if self.task:
+            self.args.task = self.task
+        self.args.mode = "track" if self.args.mode == "track" else "predict"  # keep track mode so tracker callbacks run
+        self.save_dir = get_save_dir(self.args)
+        if self.args.conf is None:
+            self.args.conf = self.default_conf
+        if self.args.iou is None:
+            self.args.iou = self.default_iou
+        self.done_warmup = False
+        if self.args.show:
+            self.args.show = check_imshow(warn=True)
+            
+        # COMMENT (CP/IRIT) start: inherit knowledge model configuration parameters
         self.use_scores = getattr(self.args, 'use_scores', False)
         self.use_km = self.use_scores and getattr(self.args, 'use_km', False)
         self.use_km_metrics = self.use_km and getattr(self.args, 'use_km_metrics', False)
@@ -184,17 +199,7 @@ class BasePredictor:
         self.use_km_losses = self.use_km and getattr(self.args, 'use_km_losses', False)
         self.use_refinement = self.use_km_losses and getattr(self.args, 'use_refinement', False)
         self.use_composition = self.use_km_losses and getattr(self.args, 'use_composition', False)
-        # (CP/IRIT) end: inherit knowledge model configuration parameters
-
-        self.args.mode = "track" if self.args.mode == "track" else "predict"  # keep track mode so tracker callbacks run
-        self.save_dir = get_save_dir(self.args)
-        if self.args.conf is None:
-            self.args.conf = self.default_conf
-        if self.args.iou is None:
-            self.args.iou = self.default_iou
-        self.done_warmup = False
-        if self.args.show:
-            self.args.show = check_imshow(warn=True)
+        # COMMENT (CP/IRIT) end: inherit knowledge model configuration parameters
 
         # Usable if setup is done
         self.model = None
@@ -218,11 +223,11 @@ class BasePredictor:
         self._lock = threading.Lock()  # for automatic thread-safe inference
         callbacks.add_integration_callbacks(self)
 
-    def _normalize_batch(self, im: torch.Tensor) -> torch.Tensor:
+    def _normalize_batch(self, im: torch.Tensor, non_blocking: bool = False) -> torch.Tensor:
         """Convert a BHWC uint8 batch to the normalized BCHW RGB batch the model expects, on its device."""
-        im = im.to(self.device).permute(0, 3, 1, 2)  # transfer as uint8, then reorder on device, (n, 3, h, w)
+        im = im.to(self.device, non_blocking=non_blocking).permute(0, 3, 1, 2)  # transfer uint8, reorder on device
         dtype = torch.half if self.model.fp16 else torch.float
-        if self.device.type == "cuda":  # flip the strided view, then one kernel writes the dense fp16/32 batch
+        if self.device.type in {"cuda", "mps"}:  # flip the strided view, then one kernel writes the dense fp16/32 batch
             im = im.flip(1) if im.shape[1] == 3 else im  # BGR to RGB
             return torch.div(im, 255, out=torch.empty(im.shape, dtype=dtype, device=self.device))
         im = im.contiguous()  # dense first for a faster flip on CPU
@@ -242,6 +247,8 @@ class BasePredictor:
             (torch.Tensor): Preprocessed image tensor of shape (N, 3, H, W).
         """
         if not isinstance(im, torch.Tensor):
+            if self.device.type == "cuda" and len(im) == 1 and (out := self._preprocess_cuda_single(im[0])) is not None:
+                return out
             im = self.pre_transform(im)
             # For a single image, add a batch dimension without the copy required by np.stack().
             im = torch.from_numpy(im[0]).unsqueeze(0) if len(im) == 1 else torch.from_numpy(np.stack(im))
@@ -272,7 +279,7 @@ class BasePredictor:
 
     def inference(self, im: torch.Tensor, *args, **kwargs):
         """Run inference on a given image using the specified model and arguments."""
-        embed = self.args.embed or getattr(self, "_embed", None)  # a tracker asks for Detect feature maps itself
+        embed = self.args.embed or (getattr(self, "_embed", None) if self.args.mode == "track" else None)
         skip = self.source_type.tensor or self.args.augment or self.args.embed  # unsupported with activation maps
         if self.args.visualize and getattr(self.model, "base_model", True) and not skip:
             return class_activation_map(
@@ -288,6 +295,55 @@ class BasePredictor:
             )
         return self.model(im, *args, augment=self.args.augment, embed=embed, **kwargs)
 
+    def _letterbox(self, same_shapes: bool) -> LetterBox:
+        """Create the LetterBox transform configured for this predictor and batch."""
+        return LetterBox(
+            self.imgsz,
+            auto=same_shapes
+            and self.args.rect
+            and not self.scale_fill
+            and (self.model.format == "pt" or getattr(self.model, "dynamic", False)),
+            scale_fill=self.scale_fill,
+            stride=self.model.stride,
+        )
+
+    def _preprocess_cuda_single(self, x: np.ndarray) -> torch.Tensor | None:
+        """Letterbox one BGR uint8 frame directly into an event-guarded pinned buffer and upload to CUDA."""
+        if type(self).pre_transform is not BasePredictor.pre_transform or "pre_transform" in self.__dict__:
+            return None
+        if not isinstance(x, np.ndarray) or not x.size or x.shape[2:] != (3,) or x.dtype != np.uint8:
+            return None
+        lb = self._letterbox(True)
+        p = lb.get_params({"img": x})
+        h0, w0, (nw, nh) = x.shape[0], x.shape[1], p["new_unpad"]
+        top, bottom, left, right = p["top"], p["bottom"], p["left"], p["right"]
+        key = (self.device, nh + top + bottom, nw + left + right, top, left, nh, nw)
+        if (c := getattr(self, "_pin_cache", None)) is not None:
+            c[3].synchronize()
+        if c is None or c[0] != key:
+            pin = torch.empty((1, *key[1:3], 3), dtype=torch.uint8, pin_memory=True).fill_(lb.padding_value)
+            c = self._pin_cache = (key, pin, pin[0].numpy(), torch.cuda.Event())
+        dst = c[2][top : top + nh, left : left + nw]
+        # Banded downscale stays bit-exact with cv2.resize only when h0 / nh is dyadic (nh // g is a power of 2).
+        g = math.gcd(h0, nh) if h0 > nh else 1
+        k = min(4, g, os.cpu_count() or 1) if g > 1 and not ((nh // g) & (nh // g - 1)) else 1
+        if (w0, h0) == (nw, nh):
+            dst[:] = x
+        elif k > 1:
+            if (pool := getattr(self, "_resize_pool", None)) is None:
+                self._resize_pool = pool = ThreadPoolExecutor(max_workers=3)
+            cuts, sh, du = [(g * i) // k for i in range(k + 1)], h0 // g, nh // g
+            bands = [(x[a * sh : b * sh], (nw, (b - a) * du), dst[a * du : b * du]) for a, b in zip(cuts, cuts[1:])]
+            futs = [pool.submit(cv2.resize, *b, interpolation=lb.interpolation) for b in bands[1:]]
+            cv2.resize(*bands[0], interpolation=lb.interpolation)
+            for f in futs:
+                f.result()
+        else:
+            cv2.resize(x, (nw, nh), dst, interpolation=lb.interpolation)
+        out = self._normalize_batch(c[1], non_blocking=True)
+        c[3].record(torch.cuda.current_stream(self.device))
+        return out
+
     def pre_transform(self, im: list[np.ndarray]) -> list[np.ndarray]:
         """Pre-transform input image before inference.
 
@@ -297,16 +353,7 @@ class BasePredictor:
         Returns:
             (list[np.ndarray]): List of transformed images.
         """
-        same_shapes = len({x.shape for x in im}) == 1
-        letterbox = LetterBox(
-            self.imgsz,
-            auto=same_shapes
-            and self.args.rect
-            and not self.scale_fill
-            and (self.model.format == "pt" or getattr(self.model, "dynamic", False)),
-            scale_fill=self.scale_fill,
-            stride=self.model.stride,
-        )
+        letterbox = self._letterbox(len({x.shape for x in im}) == 1)
         size = tuple(self.imgsz)
         return [x if x.shape[:2] == size and min(x.strides) >= 0 else letterbox(image=x) for x in im]
 

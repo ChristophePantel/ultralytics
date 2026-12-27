@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ultralytics.utils import LOGGER, QNN_HTP_TARGETS, WINDOWS
 from ultralytics.utils.checks import check_requirements
+from ultralytics.utils.export.onnx import add_onnx_metadata
 
 
 def qnn_library_paths() -> tuple[str | None, str]:
@@ -127,8 +128,12 @@ def onnx2qnn(
 
             from ultralytics.utils.export.onnx import onnx_calibration_reader
 
-            dims = [d.dim_value for d in onnx.load(str(onnx_file)).graph.input[0].type.tensor_type.shape.dim]
-            if len(dims) == 4 and dims[3] in {1, 3} and dims[1] not in {1, 3}:  # channel-last graph (QNNModel)
+            channels = int((metadata or {}).get("channels", 3))
+            dims = [
+                d.dim_value
+                for d in onnx.load(str(onnx_file), load_external_data=False).graph.input[0].type.tensor_type.shape.dim
+            ]
+            if len(dims) == 4 and dims[3] == channels and dims[1] != channels:  # channel-last graph (QNNModel)
                 nchw_transform = transform_fn
 
                 def transform_fn(data_item):
@@ -165,11 +170,5 @@ def onnx2qnn(
         raise RuntimeError(f"QNN context binary was not generated at {ctx_file}. See {prefix} logs for details.")
 
     if metadata:  # ensure Ultralytics metadata is present in the context model (usually preserved by ONNX Runtime)
-        ctx_model = onnx.load(str(ctx_file))
-        existing = {p.key for p in ctx_model.metadata_props}
-        if missing := {k: v for k, v in metadata.items() if str(k) not in existing}:
-            for k, v in missing.items():
-                entry = ctx_model.metadata_props.add()
-                entry.key, entry.value = str(k), str(v)
-            onnx.save(ctx_model, str(ctx_file))
+        onnx.save(add_onnx_metadata(onnx.load(str(ctx_file)), metadata), str(ctx_file))
     return str(ctx_file)

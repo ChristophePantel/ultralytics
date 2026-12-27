@@ -339,6 +339,10 @@ class LoadScreenshots:
         self.frame += 1
         return [str(self.screen)], [im0], [s]  # screen, img, string
 
+    def close(self) -> None:
+        """Release the underlying mss screen capture resources."""
+        self.sct.close()
+
 
 class LoadImagesAndVideos:
     """A class for loading and processing images and videos for YOLO object detection.
@@ -404,35 +408,29 @@ class LoadImagesAndVideos:
                 rows = rows[1:] if rows[:1] == [["source"]] else rows  # optional header row
                 path = [p for row in rows for p in row]
             path = [p.strip() for p in path if p.strip()]
-        files, skip_pdf = [], set()
+        images, videos, pdfs = [], [], []
         for p in path if isinstance(path, (list, tuple)) else [path]:
             a = str(Path(p).absolute())  # do not use .resolve() https://github.com/ultralytics/ultralytics/issues/2912
             if parent and not (glob.glob(a, recursive=True) if "*" in a else os.path.exists(a)):
                 a = str((parent / p).absolute())  # resolve unmatched manifest entries relative to the manifest
+            if "*" not in a and os.path.isdir(a):
+                a = os.path.join(glob.escape(a), "*.*")
             if "*" in a:
-                found = sorted(glob.glob(a, recursive=True))  # glob
-                files.extend(found)
-                if not a.lower().endswith(".pdf"):
-                    skip_pdf.update(found)
-            elif os.path.isdir(a):
-                found = sorted(glob.glob(os.path.join(glob.escape(a), "*.*")))  # dir
-                files.extend(found)
-                skip_pdf.update(found)
+                files = sorted(glob.glob(a, recursive=True))
             elif os.path.isfile(a):
-                files.append(a)  # files (absolute or relative to CWD)
+                files = [a]
             else:
                 raise FileNotFoundError(f"{p} does not exist")
 
-        # Define files as images, videos, or explicitly specified PDF documents
-        images, videos, pdfs = [], [], []
-        for f in files:
-            suffix = f.rpartition(".")[-1].lower()  # Get file extension without the dot and lowercase
-            if suffix in IMG_FORMATS:
-                images.append(f)
-            elif suffix in VID_FORMATS:
-                videos.append(f)
-            elif suffix in PDF_FORMATS and f not in skip_pdf:
-                pdfs.append(f)
+            # Only an explicit PDF path or PDF glob includes documents from this entry.
+            for f in files:
+                suffix = f.rpartition(".")[-1].lower()
+                if suffix in IMG_FORMATS:
+                    images.append(f)
+                elif suffix in VID_FORMATS:
+                    videos.append(f)
+                elif suffix in PDF_FORMATS and a.lower().endswith(".pdf"):
+                    pdfs.append(f)
         ni, nv, npdf = len(images), len(videos), len(pdfs)
 
         self.files = images + videos + pdfs
@@ -575,7 +573,7 @@ class LoadImagesAndVideos:
 
     def _new_pdf(self, path: str):
         """Open a PDF document lazily with pypdfium2 for page-by-page streaming rasterization."""
-        check_requirements("pypdfium2>=5.0.0")
+        check_requirements("pypdfium2>=5.0.0,!=5.7.0")  # 5.7.0 oversizes text boxes (pypdfium2-team/pypdfium2#421)
         import pypdfium2 as pdfium
 
         self.pdf = pdfium.PdfDocument(path)
@@ -619,7 +617,7 @@ class LoadPilAndNumpy:
         """Initialize a loader for PIL and Numpy images, converting inputs to a standardized format.
 
         Args:
-            im0 (PIL.Image.Image | np.ndarray | list): A PIL image, NumPy array, or list including local TIFF paths.
+            im0 (PIL.Image.Image | np.ndarray | list): A PIL image, NumPy array, or list including local image paths.
             channels (int): Number of image channels expected by the model.
         """
         if not isinstance(im0, list):
@@ -627,7 +625,7 @@ class LoadPilAndNumpy:
         if not im0:  # an empty batch otherwise fails unnamed inside np.stack in Predictor.preprocess
             raise FileNotFoundError("No images found in source, predict requires at least one image.")
         self.paths = [
-            str(im) if isinstance(im, Path) else getattr(im, "filename", "") or f"image{i}.jpg"
+            str(im) if isinstance(im, (str, Path)) else getattr(im, "filename", "") or f"image{i}.jpg"
             for i, im in enumerate(im0)
         ]
         self.im0 = [self._single_check(im, channels) for im in im0]
@@ -645,8 +643,11 @@ class LoadPilAndNumpy:
         """
         if isinstance(im, (str, Path)):
             if (bands := imread(im, IMREAD_FLAGS.get(channels, cv2.IMREAD_UNCHANGED))) is None:
-                raise FileNotFoundError(f"Image Not Found {im}")
-            return bands
+                if not Path(im).is_file():
+                    raise FileNotFoundError(f"Image Not Found {im}")
+                with Image.open(im) as pil_im:
+                    return LoadPilAndNumpy._single_check(pil_im, channels)
+            im = bands
         if not isinstance(im, (Image.Image, np.ndarray)):
             raise TypeError(f"Expected PIL/np.ndarray image type, but got {type(im)}")
         pil = isinstance(im, Image.Image)
@@ -662,7 +663,7 @@ class LoadPilAndNumpy:
             im = (im >> 8).astype(np.uint8)
         elif im.dtype.kind == "f":  # 0-255 floats as uint8: cv2, PIL (classify) and MPS reject some float dtypes
             im = im.astype(np.uint8)
-        im = np.atleast_3d(im)
+        im = im[..., None] if im.ndim == 2 else im
         # Both routes validate here: a zero dimension divides by zero in LetterBox, and a batched array reads
         # shape[2] as a channel count it is not. Raised rather than asserted so `python -O` keeps the check, and
         # ahead of the cvtColor calls, which assert on an empty input instead of raising this message.
@@ -681,7 +682,7 @@ class LoadPilAndNumpy:
                 return cv2.cvtColor(im[..., 0], cv2.COLOR_GRAY2BGR)
             return np.repeat(im, channels, axis=2)
         if channels in {1, 2}:
-            gray = cv2.cvtColor(im, cv2.COLOR_BGRA2GRAY if c == 4 else cv2.COLOR_BGR2GRAY)
+            gray = cv2.cvtColor(im if c <= 4 else im[..., :3], cv2.COLOR_BGR2GRAY)
             # OpenCV expands gray-alpha PNGs to BGRA. With no alpha, repeat gray as for a one-band input.
             return gray[..., None] if channels == 1 else np.dstack((gray, im[..., 3] if c == 4 else gray))
         return cv2.cvtColor(im, cv2.COLOR_BGRA2BGR) if u8 and c == 4 else np.ascontiguousarray(im[..., :3])
@@ -695,8 +696,8 @@ class LoadPilAndNumpy:
         if self.count >= len(self.im0):
             raise StopIteration
         i = self.count
-        self.count = self.frame = i + self.bs
-        return self.paths[i : self.count], self.im0[i : self.count], [""] * self.bs
+        self.count = self.frame = min(i + self.bs, len(self.im0))
+        return self.paths[i : self.count], self.im0[i : self.count], [""] * (self.count - i)
 
     def __iter__(self):
         """Iterate through PIL/numpy images, yielding paths, raw images, and metadata for processing."""
@@ -786,7 +787,7 @@ def autocast_list(source: list[Any], channels: int = 3) -> list[Image.Image | np
         channels (int): Number of image channels expected by the model.
 
     Returns:
-        (list[PIL.Image.Image | np.ndarray | Path]): PIL images, NumPy arrays, or local multispectral TIFF paths.
+        (list[PIL.Image.Image | np.ndarray | Path]): PIL images, NumPy arrays, or local image paths.
 
     Raises:
         TypeError: If an element is not a supported source type.
@@ -797,14 +798,9 @@ def autocast_list(source: list[Any], channels: int = 3) -> list[Image.Image | np
             if str(im).lower().startswith(("https://", "http://")):  # requests: urllib pre-3.11 lacks 308 redirects
                 import requests  # scoped as slow import
 
-                im = BytesIO(requests.get(im, headers=REQUEST_HEADERS, timeout=30).content)
-            elif channels > 3 and Path(im).suffix.lower() in {".tif", ".tiff"}:
-                files.append(Path(im))
-                continue
-            im = Image.open(im)
-            filename = im.filename
-            im = ImageOps.exif_transpose(im)
-            im.filename = filename
+                im = Image.open(BytesIO(requests.get(im, headers=REQUEST_HEADERS, timeout=30).content))
+            else:  # local paths decode faster via imread in LoadPilAndNumpy (falling back to PIL if needed)
+                im = Path(im)
             files.append(im)
         elif isinstance(im, (Image.Image, np.ndarray)):  # PIL or np Image
             files.append(im)

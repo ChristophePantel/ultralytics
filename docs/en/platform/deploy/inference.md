@@ -97,8 +97,8 @@ On your own deployment's `Predict` tab, the webcam runs inference continuously i
 
 ### View Results
 
-Inference results display the output appropriate to the model task: boxes, masks, keypoints, oriented boxes,
-classification scores, semantic coverage, or a depth map. Object results use the dataset class colors when available.
+Inference results display the output appropriate to the model task: boxes, masks, semantic coverage, a depth map,
+classification scores, keypoints, or oriented boxes. Object results use the dataset class colors when available.
 The panel also shows preprocess, inference, postprocess, and network timing.
 
 ![Ultralytics Platform Model Predict Tab With Detections Overlay](https://cdn.ul.run/i/f23a7d7816ed5d941f9124a93177e4b8.avif)<!-- screenshot -->
@@ -191,7 +191,7 @@ On the `Predict` tab of a deployment you own, select **Webcam** or **IP camera**
 | **Webcam**    | The browser sends frames to the endpoint one at a time and draws each result over the live feed                                                    |
 | **IP camera** | Enter an `rtsp://` or `rtsps://` URL, including any credentials, and click **Connect**; the endpoint reads the camera and streams each result back |
 
-Live inference uses the endpoint's bound API key, which only the workspace owner can load; for other team members the
+Live inference uses the endpoint's bound API key, which only a workspace owner can load; for other team members the
 webcam captures single frames and **IP camera** is unavailable, as on a model's `Predict` tab. The IP camera must be
 reachable from the internet: the endpoint refuses local network addresses such as `192.168.x.x`. Each result is for the
 newest frame, so frames are skipped when inference falls behind. Slider changes apply to the next webcam frame and
@@ -478,6 +478,19 @@ Response format varies by task:
     meters = pixels * depth["max"] / (255.0 if depth["bits"] == 8 else 65535.0)  # 0 = no depth
     ```
 
+=== "Classification"
+
+    ```json
+    {
+        "results": [
+            { "class": 0, "name": "cat", "confidence": 0.95 },
+            { "class": 1, "name": "dog", "confidence": 0.03 }
+        ]
+    }
+    ```
+
+    [Classification](../../tasks/classify.md) returns the top 5 classes by confidence, without boxes.
+
 === "Pose"
 
     ```json
@@ -495,19 +508,6 @@ Response format varies by task:
     ```
 
     The `visible` array contains per-keypoint confidence scores (0-1 floats), not COCO-style 0-2 visibility flags.
-
-=== "Classification"
-
-    ```json
-    {
-        "results": [
-            { "class": 0, "name": "cat", "confidence": 0.95 },
-            { "class": 1, "name": "dog", "confidence": 0.03 }
-        ]
-    }
-    ```
-
-    [Classification](../../tasks/classify.md) returns the top 5 classes by confidence, without boxes.
 
 === "OBB"
 
@@ -544,15 +544,15 @@ throttled, the API returns `429` with a `Retry-After` header. See the full
 
 Common error responses:
 
-| Code | Message             | Solution                                                                          |
-| ---- | ------------------- | --------------------------------------------------------------------------------- |
-| 400  | Invalid image       | Check file format, or that the model has trained weights                          |
-| 401  | Unauthorized        | Verify API key                                                                    |
-| 404  | Model not found     | Check the owner, project, and model names                                         |
-| 413  | Input too large     | Reduce the file size below the endpoint limit                                     |
-| 429  | Rate limited        | Wait and retry, or send requests directly to a [dedicated endpoint](endpoints.md) |
-| 500  | Server error        | Retry request                                                                     |
-| 503  | Service unavailable | Predict service starting up or unreachable; wait briefly and retry                |
+| Code | Message             | Solution                                                                                                                                                   |
+| ---- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400  | Invalid image       | Check file format, or that the model has trained weights                                                                                                   |
+| 401  | Unauthorized        | Verify API key                                                                                                                                             |
+| 404  | Model not found     | Check the owner, project, and model names                                                                                                                  |
+| 413  | Input too large     | Reduce the file size below the endpoint limit; for a [video](#can-i-run-inference-on-video) that takes too long, send a shorter clip or raise `vid_stride` |
+| 429  | Rate limited        | Wait and retry, or send requests directly to a [dedicated endpoint](endpoints.md)                                                                          |
+| 500  | Server error        | Retry request                                                                                                                                              |
+| 503  | Service unavailable | Predict service starting up or unreachable; wait briefly and retry                                                                                         |
 
 ## FAQ
 
@@ -562,8 +562,9 @@ Both inference methods accept video files:
 
 - **Dedicated endpoints** accept video files directly. Supported formats (up to 32 MB per request): ASF, AVI, GIF, M4V, MKV, MOV, MP4, MPEG, MPG, TS, WEBM, WMV. Results are returned per processed frame, and a request may run for up to 1 hour. See [dedicated endpoints](endpoints.md#request-parameters) for details.
 - **Shared inference** (`POST /v1/models/{owner}/{project}/{model}/predict`) uses the same predict service and accepts
-  the same video formats, but requests are limited to about 4.5 MB and time out after about 30 seconds, which suits
-  only short clips. The browser **Predict** tab uploads images only, so use a [dedicated endpoint](endpoints.md) for
+  the same video formats, but it suits only short clips: requests are limited to about 4.5 MB, and a video that takes
+  more than 25 seconds to process returns `413`. Send a shorter clip, or raise `vid_stride` (up to 3600) to process only
+  every Nth frame. The browser **Predict** tab uploads images only, so use a [dedicated endpoint](endpoints.md) for
   video files, or [Live Camera Inference](#live-camera-inference) for a webcam or IP camera.
 
 Depth models do not accept video files.
