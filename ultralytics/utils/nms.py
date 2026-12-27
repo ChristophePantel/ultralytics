@@ -87,18 +87,20 @@ def non_max_suppression(
     assert 0 <= conf_thres <= 1, f"Invalid Confidence threshold {conf_thres}, valid values are between 0.0 and 1.0"
     assert 0 <= iou_thres <= 1, f"Invalid IoU {iou_thres}, valid values are between 0.0 and 1.0"
     if isinstance(prediction, (list, tuple)):  # model in validation mode, output = (inference_out, loss_out)
-        prediction = prediction[0]  # select only inference output (aggregated predictions for all anchor points)
+        # COMMENT (CP/IRIT): Aggregated predictions for all anchor points
+        prediction = prediction[0]  # select only inference output
     if classes is not None:
         classes = torch.tensor(classes, device=prediction.device)
 
+    # COMMENT (CP/IRIT): Transmit class variant data
     if class_variants is not None:
         class_variants = class_variants.to(device=prediction.device,dtype=prediction.dtype)
     if variant_to_class is not None:
         variant_to_class = variant_to_class.to(device=prediction.device)
 
-    # (CP/IRIT) prediction.shape[-1]: anchor point number
-    if prediction.shape[-1] == 6 or end2end:  # end-to-end model (BNC, i.e. 1,300,6) / only 6 anchor points
-        # (CP/IRIT): Confidence over threshold
+    # COMMENT (CP/IRIT): prediction.shape[-1] is anchor points amount, specific to 6 anchor points
+    if prediction.shape[-1] == 6 or end2end:  # end-to-end model (BNC, i.e. 1,300,6)
+        # COMMENT (CP/IRIT): Prediction confidence over threshold
         mask = prediction[..., 4] > conf_thres
         if classes is not None:
             mask &= (prediction[..., 5:6] == classes).any(-1)
@@ -113,17 +115,17 @@ def non_max_suppression(
     # TODO (CP/IRIT): Why is nc set to the prediction number of classes when it is 0 (for example, detection case) ?
     # prediction number: prediction.shape[1]
     if use_km_scores:
-        # remove bounding box (4 prediction) and divide by 2 (confidence score and class score)
+        # COMMENT (CP/IRIT): remove bounding box (4 prediction) and divide by 2 (confidence score and class score)
         nc = nc or ((prediction.shape[1] - 4))//2  # number of classes when using both hybrid scores and km scores 
         extra = prediction.shape[1] - 2 * nc - 4  # number of extra info when using both hybrid scores and km scores 
     else:
-        # remove bounding box (4 prediction)
+        #  COMMENT (CP/IRIT): remove bounding box (4 prediction)
         nc = nc or (prediction.shape[1] - 4)  # number of classes
         extra = prediction.shape[1] - nc - 4  # number of extra info
-    # mask start index / end of scores
+    # COMMENT (CP/IRIT): mask start index / end of scores
     if use_km_scores:
-        mk = 4 + nc # start km scores index when using both confidence scores and km scores
-        mi = mk + nc  # mask start index  when using both confidence scores and km scores
+        mk = 4 + nc  # start km scores index when using both confidence scores and km scores
+        mi = mk + nc # mask start index  when using both confidence scores and km scores
     else:
         mi = 4 + nc  # mask start index
     # TODO (CP/IRIT): Confidence is more complex when using knowledge models. A confidence should be computed for class variants (BCE with scores).
@@ -140,24 +142,31 @@ def non_max_suppression(
     multi_label &= nc > 1  # multiple labels per box (adds 0.5ms/img)
 
     # Gather the candidates of every image at once: one device sync per batch instead of one or two per image
-    # Maximum of scores over confidence threshold
-    # maximum only makes sense for a single class prediction
-    # xc: anchor point candidates: maximum confidence is over threshold
+    # COMMENT (CP/IRIT): Maximum of scores over confidence threshold. It only makes sense for a single class prediction
+    # COMMENT (CP/IRIT): xc: anchor point candidates: maximum confidence is over threshold
     xc =  pred_scores.amax(1) > conf_thres  # candidates
-    # xc = prediction[:, 4:mi].amax(1) > conf_thres  # candidates
     prediction = prediction.transpose(-1, -2)  # shape(1,84,6300) to shape(1,6300,84)
+    # COMMENT (CP/IRIT): b is image index in batch, a is anchor point index (object prediction) in image
     b, a = xc.nonzero(as_tuple=True)  # image and anchor index of every candidate in the batch
+    # DEBUG (CP/IRIT): Allow to set breakpoints
     if b.shape[0] > 0:
         pass
     # One NMS call for the whole batch, bounded by its suppression-mask memory
     batched = bs > 1 and not (rotated or multi_label) and xc.is_cuda and TORCH_1_13 and len(b) <= min(max_nms, 8192)
+    # COMMENT (CP/IRIT): extract prediction compenents (box coordinates, class/box confidence scores, variant scores, additional data
     if use_km_scores:
         box, cls, km_scores, mask = prediction[b, a].split((4, nc, nc, extra), 1)
     else:
         box, cls, mask = prediction[b, a].split((4, nc, extra), 1)
     if multi_label:
+        # COMMENT (CP/IRIT): candidate selection based only on box/class confidence, i is row (candidate index), j is column (class number)
+        # TODO (CP/IRIT): use KM scores to select variant
         i, j = torch.where(cls > conf_thres)
-        box, conf, mask, b, a = box[i], cls[i, j], mask[i], b[i], a[i]
+        # COMMENT (CP/IRIT): extract components from selected candidates (box coordinates, class/box confidence value, additional data
+        if use_km_scores:
+            box, conf, mask, b, a = box[i], cls[i, j], mask[i], b[i], a[i]
+        else:
+            box, conf, mask, b, a = box[i], cls[i, j], mask[i], b[i], a[i]
     else:  # best class only
         # Every row already passed `xc`, the same best-class threshold; older torch cannot reduce an empty tensor
         conf, j = cls.max(1) if len(cls) else (cls[:, 0], cls[:, 0].long())
@@ -315,17 +324,21 @@ def non_max_suppression(
             x, xk = x[filt], xk[filt]
 
         # TODO (CP/IRIT): duplicate bounding box for each class from the selected variant
-        c = x[:, 5:6] * (0 if agnostic else max_wh)  # class index multiplied by max_wh in order to separate boxes by class
-        scores = x[:, 4] # confidence scores for each candidate
-        boxes = torch.cat((x[:, :2] + c, x[:, 2:4], x[:, -1:]), dim=-1) if rotated else x[:, :4] + c  # boxes (offset by class)
+        # COMMENT (CP/IRIT): class index multiplied by max_wh in order to separate boxes by class
+        c = x[:, 5:6] * (0 if agnostic else max_wh)  # classes
+
+        # COMMENT (CP/IRIT): confidence scores for each candidate
+        scores = x[:, 4] # scores
+        # COMMENT (CP/IRIT): boxes (offset by class)
+        boxes = torch.cat((x[:, :2] + c, x[:, 2:4], x[:, -1:]), dim=-1) if rotated else x[:, :4] + c
         i = nms_boxes(boxes, scores, iou_thres, rotated=rotated, max_det=max_det)
 
         output[xi], keepi[xi] = x[i], xk[i]
-
     if not __debug__ and (time.time() - t > time_limit):  # a slow image must not leave the rest of the batch empty
         LOGGER.warning(f"NMS took longer than {time_limit:.3f}s for {bs} images")
 
     return (output, keepi) if return_idxs else output
+
 
 def nms_boxes(
     boxes: torch.Tensor, scores: torch.Tensor, iou: float, rotated: bool = False, max_det: int | None = None
@@ -347,7 +360,6 @@ def nms_boxes(
     elif rotated:
         indices = TorchNMS.fast_nms(boxes, scores, iou, iou_func=batch_probiou)
     elif len(boxes) > TORCHVISION_NMS_MIN and boxes.device.type != "xpu":  # torchvision has no XPU kernel
-
         import torchvision
 
         indices = torchvision.ops.nms(boxes, scores, iou)

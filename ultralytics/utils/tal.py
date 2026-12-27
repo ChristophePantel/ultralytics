@@ -25,11 +25,11 @@ class TaskAlignedAssigner(nn.Module):
         topk2 (int): Secondary topk value for additional filtering, defaults to topk.
         num_classes (int): The number of object classes.
         alpha (float): The alpha parameter for the classification component of the task-aligned metric.
-            TODO (CP/IRIT): part of the confidence expected from the class
-        beta (float): The beta parameter for the localization component of the task-aligned metric. 
-            TODO (CP/IRIT): part of the confidence expect from the position/bounding box
-        stride (list): List of stride values for different feature levels. 
-            TODO (CP/IRIT): related to the FPN
+            COMMENT (CP/IRIT): part of the confidence expected from the class
+        beta (float): The beta parameter for the localization component of the task-aligned metric.
+            COMMENT (CP/IRIT): part of the confidence expect from the position/bounding box
+        stride (list): List of stride values for different feature levels.
+            COMMENT (CP/IRIT): related to the FPN
         stride_val (int): Minimum ground-truth box side in select_candidates_in_gts; smaller sides are enlarged to it.
         eps (float): A small value to prevent division by zero.
     """
@@ -43,10 +43,11 @@ class TaskAlignedAssigner(nn.Module):
         stride: list | None = None,
         eps: float = 1e-9,
         topk2: int | None = None,
-        use_scores : bool = False, 
-        use_km : bool = False,
-        use_km_scores : bool = False, 
-        use_variant_selection : bool = False, 
+        # COMMENT (CP/IRIT): YOLO-KM control parameters
+        use_scores : bool = False, # manipulate explicitly class scores in the ground truth
+        use_km : bool = False, # rely on knowledge model to introduce variants (several class with 1 value in ground truth
+        use_km_scores : bool = False, # predict variant score map (class score independant from confidence score)
+        use_variant_selection : bool = False, # rely on variant to select the most appropriate class
     ):
         """Initialize a TaskAlignedAssigner object with customizable hyperparameters.
 
@@ -59,6 +60,7 @@ class TaskAlignedAssigner(nn.Module):
                 width/height between anchor points at the different feature levels (FPN).
             eps (float, optional): A small value to prevent division by zero.
             topk2 (int, optional): Secondary topk value for additional filtering. If None, topk is used.
+            # COMMENT (CP/IRIT): YOLO-KM control parameters
             use_scores (bool, optional): Use class scores instead of class labels.
             use_km (bool, optional): Rely on the provided knowledge model.
             use_km_scores (bool, optional): Use the class scores.
@@ -69,7 +71,7 @@ class TaskAlignedAssigner(nn.Module):
         self.topk2 = topk2 or topk
         self.num_classes = num_classes
         
-        # (CP/IRIT) : add use_km scores and use_variant selection parameters
+        # COMMENT (CP/IRIT): add use_km scores and use_variant selection parameters
         self.use_scores = use_scores
         self.use_km = use_km
         self.use_km_scores = use_km_scores
@@ -78,11 +80,13 @@ class TaskAlignedAssigner(nn.Module):
         self.alpha = alpha
         self.beta = beta
         self.stride = stride if stride is not None else [8, 16, 32]
-        # (CP/IRIT): purpose ? value is twice the smallest stride or the smallest stride
+        # COMMENT (CP/IRIT): purpose ? value is twice the smallest stride or the smallest stride
         self.stride_val = self.stride[1] if len(self.stride) > 1 else self.stride[0]
         self.eps = eps
         self._oom_warned = False
 
+    # COMMENT (CP/IRIT): Add class scores (enables both class and variant prediction)
+    # TODO (CP/IRIT): rely on extra instead of additional parameters
     @torch.no_grad()
     def forward(self, pd_scores, pd_bboxes, anc_points, gt_labels, gt_scores, gt_bboxes, mask_gt, **extra):
         """Compute the task-aligned assignment.
@@ -91,9 +95,9 @@ class TaskAlignedAssigner(nn.Module):
             pd_scores (torch.Tensor): Predicted classification scores with shape (bs, num_total_anchors, num_classes).
             pd_bboxes (torch.Tensor): Predicted bounding boxes with shape (bs, num_total_anchors, 4).
             anc_points (torch.Tensor): Anchor points with shape (num_total_anchors, 2).
-            # TODO (CP/IRIT): Are the ground truth labels used ?
+            # QUERY (CP/IRIT): Are the ground truth labels used ?
             gt_labels (torch.Tensor): Ground truth labels with shape (bs, n_max_boxes, 1).
-            # Adding the ground truth label scores to enable multi label prediction.
+            # COMMENT (CP/IRIT): Adding the ground truth label scores to enable multi label prediction.
             gt_scores (torch.Tensor): Ground truth class scores with shape (bs, n_max_boxes, num_classes).
             gt_bboxes (torch.Tensor): Ground truth boxes with shape (bs, n_max_boxes, 4).
             mask_gt (torch.Tensor): Mask for valid ground truth boxes with shape (bs, n_max_boxes, 1).
@@ -172,7 +176,8 @@ class TaskAlignedAssigner(nn.Module):
                 )
                 self._oom_warned = True
 
-    # (CP/IRIT): Add class scores ground truth (variant scores)
+    # COMMENT (CP/IRIT): Add class scores (enables both class and variant prediction)
+    # TODO (CP/IRIT): rely on extra instead of additional parameters
     def _forward(self, pd_scores, pd_bboxes, anc_points, gt_labels, gt_scores, gt_bboxes, mask_gt, **extra):
         """Compute the task-aligned assignment.
 
@@ -202,7 +207,7 @@ class TaskAlignedAssigner(nn.Module):
         
         # get positive masks for each bounding boxes 
         # mask_pos: Indicates if an anchor point is contained in a ground truth bounding box in an image # bs, n_max_boxes, num_total_anchors
-        # TODO (CP/IRIT) pos_mask is a boolean
+        # COMMENT (CP/IRIT): pos_mask is a boolean
         # align_metrics: Alignment metric combining classification and localization (bs, max_num_obj, h*w)
         # TODO (CP/IRIT) helps mesure the confidence for a bounding box at a certain anchor point
         # overlaps: IoU metric for each ground truth bounding box in each image with respect to bounding boxes predicted for each anchor point
@@ -219,25 +224,27 @@ class TaskAlignedAssigner(nn.Module):
         )
 
         # Assigned target
-        # Compute the expected results for training (target in the loss computation wrt prediction)
-        # TODO (CP/IRIT): Are the ground truth labels used ?
-        # target_labels: Class number for each anchor point in each image
-        # target_bboxes: Bounding box for each anchor point in each image
-        # target_scores: Score for each class for each anchor point in each image # bs, num_total_anchors, num_classes
+        # COMMENT (CP/IRIT):Compute the expected results for training (target in the loss computation wrt prediction)
+        # QUERY (CP/IRIT): Are the ground truth labels used ?
+        # COMMENT (CP/IRIT): target_labels: Class number for each anchor point in each image
+        # COMMENT (CP/IRIT): target_bboxes: Bounding box for each anchor point in each image
+        # COMMENT (CP/IRIT): target_scores: Score for each class for each anchor point in each image # bs, num_total_anchors, num_classes
+        result = self.get_targets(gt_labels, gt_scores, gt_bboxes, target_gt_idx, fg_mask)
         if self.use_km_scores:
-            target_labels, target_bboxes, target_scores, target_km_scores = self.get_targets(gt_labels, gt_scores, gt_bboxes, target_gt_idx, fg_mask)
+            target_labels, target_bboxes, target_scores, target_km_scores = result
         else:
-            target_labels, target_bboxes, target_scores = self.get_targets(gt_labels, gt_scores, gt_bboxes, target_gt_idx, fg_mask)
+            target_labels, target_bboxes, target_scores = result
             # Keep the expected scores for variants between 0 and 1
             target_km_scores = target_scores
 
-        # Normalize : TODO (CP/IRIT): There is probably an issue there...
-        # Only keep the align metrics for the selected points (single_pos_mask is 0 for the unselected ones)
+        # Normalize
+        # TODO (CP/IRIT): There is probably an issue there...
+        # COMMENT (CP/IRIT): Only keep the align metrics for the selected points (single_pos_mask is 0 for the unselected ones)
         align_metric *= mask_pos
-        # Select the maximum value
+        # COMMENT (CP/IRIT): Select the maximum value
         pos_align_metrics = align_metric.amax(dim=-1, keepdim=True)  # b, max_num_obj
-        # Only keep the positive mask for the selected points (single_pos_mask is 0 for the unselected ones)
-        # TODO (CP/IRIT): which is it combined with single_pos_mask a second time ?
+        # COMMENT (CP/IRIT): Only keep the positive mask for the selected points (single_pos_mask is 0 for the unselected ones)
+        # QUERY (CP/IRIT): why is it combined with single_pos_mask a second time ?
         overlaps *= mask_pos
         pos_overlaps = overlaps.amax(dim=-1, keepdim=True)  # b, max_num_obj
         # Add eps if the value is to small to avoid overshoot / NaN
@@ -245,7 +252,7 @@ class TaskAlignedAssigner(nn.Module):
         norm_align_metric = align_metric.amax(-2).unsqueeze(-1)
         
         # Combine the class score with the align metrics
-        # DONE (CP/IRIT): score combines class score and bounding box score.
+        # COMMENT (CP/IRIT): score combines class score and bounding box score.
         target_scores = target_scores * norm_align_metric
 
         # DONE (CP/IRIT): Returns the variant related km scores (between 0 and 1)
@@ -274,9 +281,8 @@ class TaskAlignedAssigner(nn.Module):
         # Positive anchor points (included in bounding boxes) for all strides  
         mask_gt = mask_gt.bool()
         mask_in_gts = self.select_candidates_in_gts(anc_points, gt_bboxes, mask_gt) & mask_gt
-
         # Get anchor_align metric, (b, max_num_obj, h*w)
-        # TODO (CP/IRIT): Is it meaningful to rely on predicted bounding boxes to select the positive mask for ground truth data ?
+        # QUERY (CP/IRIT): Is it meaningful to rely on predicted bounding boxes to select the positive mask for ground truth data ?
         align_metric, overlaps = self.get_box_metrics(pd_scores, pd_bboxes, gt_labels, gt_bboxes, mask_in_gts, **extra)
         # Get topk_metric mask, (b, max_num_obj, h*w)
         mask_topk = self.select_topk_candidates(align_metric, topk_mask=mask_gt.expand(-1, -1, self.topk))
@@ -375,7 +381,7 @@ class TaskAlignedAssigner(nn.Module):
         # Filter invalid bboxes
         return count_tensor.eq_(1)
 
-    # DONE (CP/IRIT): add class prediction scores for multi label prediction (variant prediction).
+    # COMMENT (CP/IRIT): add class prediction scores for multi label prediction (variant prediction).
     def get_targets(self, gt_labels, gt_scores, gt_bboxes, target_gt_idx, fg_mask):
         """Compute target labels, target bounding boxes, and target scores for the positive anchor points.
         Combine ground truth data and data predicted with the previous epoch network to build expected results for the current epoch network.
@@ -401,20 +407,21 @@ class TaskAlignedAssigner(nn.Module):
             target_scores (torch.Tensor): Target scores for positive anchor points with shape (b, h*w, num_classes).
         """
         # Assigned target labels, (b, 1)
-        # Image index for each image
+        # COMMENT (CP/IRIT): Image index for each image in a batch
         batch_ind = torch.arange(end=self.bs, dtype=torch.int64, device=gt_labels.device)[..., None]
-        # offset for ground truth object if batches are flattened
+        # COMMENT (CP/IRIT): offset for ground truth object if batches are flattened
         # offset added to each ground truth object to compute object index in flattened batches
         target_gt_idx = target_gt_idx + batch_ind * self.n_max_boxes  # (b, h*w)
 
-        # Convert to integers (TODO (CP/IRIT): Should it be done much earlier ?)
+        # Convert to integers 
+        # QUERY (CP/IRIT): Should it be done much earlier ?)
         # Select the labels associated to the indices
-        # TODO (CP/IRIT): Are the ground truth labels used ?
+        # QUERY (CP/IRIT): Are the ground truth labels used ?
 
         target_labels = gt_labels.long().flatten()[target_gt_idx]  # (b, h*w)
 
         # Assigned target boxes, (b, max_num_obj, 4) -> (b, h*w, 4)
-        # Select the boxes associated to the indices
+        # COMMENT (CP/IRIT): Select the boxes associated to the indices
         # gt_bboxes.shape[-1]: gt_bbox_number
         # gt_bboxes_view: flatten the tensor to 2 dimension, first one is flattened image / ground truth object, last one is bounding box component index
         # TODO (CP/IRIT): May contain bad data from object 0 when no object are present...
@@ -425,12 +432,12 @@ class TaskAlignedAssigner(nn.Module):
         
         # (CP/IRIT): When using variant, an object can be part of several classes, the class score map is no more a one_hot
         
-        if self.use_km:
-            # Duplicate fg_mask class number times along the 3rd dimension
-            # image_number, anchor_point_number, class_number
-            fg_scores_mask = fg_mask[:, :, None].repeat(1, 1, self.num_classes)  # (b, h*w, 80)
+        # if self.use_km:
+        #     # Duplicate fg_mask class number times along the 3rd dimension
+        #     # image_number, anchor_point_number, class_number
+        #     fg_scores_mask = fg_mask[:, :, None].repeat(1, 1, self.num_classes)  # (b, h*w, 80)
 
-        # (CP/IRIT): Initialize scores from ground truth data instead of one_hot for the single class.
+        # COMMENT (CP/IRIT): Initialize scores from ground truth data instead of one_hot for the single class.
         # 10x faster than F.one_hot()
 
         # Create an int64 zero tensor of dimension batch size * anchor point number * class number
@@ -450,20 +457,22 @@ class TaskAlignedAssigner(nn.Module):
             target_scores.masked_fill_((fg_mask <= 0).unsqueeze(-1), 0)
         else:
             target_scores.scatter_(2, index, (fg_mask > 0).to(torch.int8).unsqueeze(-1))
+
+        # TODO (CP/IRIT): build target_km_scores
             
-        if self.use_km:
-            # Set to zero when fg_scores_mask is zero
-            target_scores = torch.where(fg_scores_mask > 0, target_scores, 0)
-        else:
-            target_scores = target_scores * (fg_mask[:, :, None] > 0)
+        # if self.use_km:
+        #     # Set to zero when fg_scores_mask is zero
+        #     target_scores = torch.where(fg_scores_mask > 0, target_scores, 0)
+        # else:
+        #     target_scores = target_scores * (fg_mask[:, :, None] > 0)
             
-        if self.use_km_scores:
-            # TODO (CP/IRIT): Do the same for scores (identical to target_scores_base)
-            # gt_score_size: gt_scores.shape[-1]
-            # gt_scores_view:
-            target_km_scores  = gt_scores.view(-1, gt_scores.shape[-1])[target_gt_idx] # TODO (CP/IRIT): May contain bad data from object 0 when no object are present...
-            # Set to zero when fg_scores_mask is zero
-            target_km_scores = torch.where(fg_scores_mask > 0, target_km_scores, 0)
+        # if self.use_km_scores:
+        #     # TODO (CP/IRIT): Do the same for scores (identical to target_scores_base)
+        #     # gt_score_size: gt_scores.shape[-1]
+        #     # gt_scores_view:
+        #     target_km_scores  = gt_scores.view(-1, gt_scores.shape[-1])[target_gt_idx] # TODO (CP/IRIT): May contain bad data from object 0 when no object are present...
+        #     # Set to zero when fg_scores_mask is zero
+        #     target_km_scores = torch.where(fg_scores_mask > 0, target_km_scores, 0)
 
         if self.use_km_scores:            
             result = target_labels, target_bboxes, target_scores, target_km_scores
@@ -477,7 +486,7 @@ class TaskAlignedAssigner(nn.Module):
 
         Args:
             xy_centers (torch.Tensor): Anchor center coordinates, shape (h*w, 2).
-                coordinates of anchor points
+                Coordinates of anchor points
             gt_bboxes (torch.Tensor): Ground truth bounding boxes, shape (b, n_boxes, 4).
                 x_lt, y_lt, x_rb, y_rb
             mask_gt (torch.Tensor): Mask for valid ground truth boxes, shape (b, n_boxes, 1).
@@ -495,7 +504,7 @@ class TaskAlignedAssigner(nn.Module):
         """
         gt_bboxes_xywh = xyxy2xywh(gt_bboxes)
         wh = gt_bboxes_xywh[..., 2:]
-        # boxes that are smaller than the smallest stride
+        # COMMENT (CP/IRIT): boxes that are smaller than the smallest stride
         # when boxes contains the point but are smaller than the stride, replace its width / length by twice the stride
         # handles boxes smaller than the strides
         wh.masked_fill_((wh < self.stride_val) & mask_gt.bool(), self.stride_val)
@@ -735,11 +744,13 @@ def make_anchors(feats, strides, grid_cell_offset=0.5):
         stride_tensor.append(feats[0].new_full((h * w, 1), stride, dtype=dtype))
     return torch.cat(anchor_points), torch.cat(stride_tensor)
 
-def dist2bbox(relative_points, anchor_points, xywh=True, dim=-1):
-    """Transform coordinates relative to anchor_points distance(ltrb) to absolute for box (xywh or xyxy).
+# COMMENT (CP/IRIT): Transform coordinates relative to anchor_points distance(ltrb) to absolute for box (xywh or xyxy).
+
+def dist2bbox(distance, anchor_points, xywh=True, dim=-1):
+    """Transform distance (ltrb) to box (xywh or xyxy).
 
     Args:
-        relative_points (torch.Tensor): Left, top, right, bottom distances from the anchor points with size 4 along dim.
+        distance (torch.Tensor): Left, top, right, bottom distances from the anchor points with size 4 along dim.
         anchor_points (torch.Tensor): Anchor points with size 2 along dim.
         xywh (bool): Whether to return boxes in xywh format (True) or xyxy format (False).
         dim (int): Dimension along which to split and concatenate.
@@ -747,9 +758,9 @@ def dist2bbox(relative_points, anchor_points, xywh=True, dim=-1):
     Returns:
         (torch.Tensor): Decoded bounding boxes.
     """
-    # left-top and right-bottom
-    lt, rb = relative_points.chunk(2, dim)
-    # the bounding box is relative to the anchor points
+    # COMMENT (CP/IRIT): left-top and right-bottom
+    lt, rb = distance.chunk(2, dim)
+    # COMMENT (CP/IRIT): the bounding box is relative to the anchor points
     # x1y1 and x2y2 are the absolute position
     x1y1 = anchor_points - lt
     x2y2 = anchor_points + rb
@@ -759,9 +770,10 @@ def dist2bbox(relative_points, anchor_points, xywh=True, dim=-1):
         return torch.cat([c_xy, wh], dim)  # xywh bbox
     return torch.cat((x1y1, x2y2), dim)  # xyxy bbox
 
+# COMMENT (CP/IRIT): Transform coordinates relative to anchor_points distance(ltrb) to absolute for box (xywh or xyxy).
 
 def bbox2dist(anchor_points: torch.Tensor, bbox: torch.Tensor, reg_max: int | None = None) -> torch.Tensor:
-    """Transform the absolute coordinates of the bbox(xyxy) to relative ones (ltrb).
+    """Transform bbox (xyxy) to distance (ltrb).
 
     Args:
         anchor_points (torch.Tensor): Anchor points with shape (..., 2).
