@@ -496,8 +496,7 @@ class Annotator:
         elif len(masks):
             tensor_image = isinstance(self.im, torch.Tensor)
             device = self.im.device if tensor_image else (torch.as_tensor(masks[0][1]) if local else masks).device
-            colors = torch.tensor(colors, device=device, dtype=torch.float32) / 255.0  # shape(n,3)
-            colors = colors[:, None, None] * alpha  # shape(n,1,1,3), premultiplied by alpha
+            colors = torch.tensor(colors, device=device, dtype=torch.float32) / 255.0 * alpha  # shape(n,3)
             mcs = torch.zeros((*self.im.shape[:2], 3), device=device, dtype=torch.float32)  # shape(h,w,3)
             inv_alpha_masks = torch.ones((*self.im.shape[:2], 1), device=device, dtype=torch.float32)  # shape(h,w,1)
             if local:  # blend each mask inside its box, costing the boxes' pixels rather than n * h * w
@@ -508,12 +507,16 @@ class Annotator:
             else:
                 # Use scale_masks to properly remove padding and upsample, convert bool to float first
                 masks = ops.scale_masks(masks[None].to(device).float(), self.im.shape[:2])[0] > 0.5
-                masks = masks.unsqueeze(3)  # shape(n,h,w,1)
-                # Reduce in row bands so the (n,h,w,*) intermediates never span the full height
+                # Put channel before width on CPU for contiguous row SIMD while keeping GPU reductions HWC
+                cpu = device.type == "cpu"
+                colors = colors[:, None, :, None] if cpu else colors[:, None, None]
+                mcs = mcs.view(mcs.shape[0], 3, mcs.shape[1]) if cpu else mcs
+                # Reduce in row bands so the (n,h,*,*) intermediates never span the full height
                 bands = max(1, masks.numel() * 12 // 2**23)  # 12 bytes per mask element downstream, 8 MB per band
                 for m, mcs_band, inv_band in zip(masks.chunk(bands, 1), mcs.chunk(bands), inv_alpha_masks.chunk(bands)):
-                    torch.amax(m * colors, 0, out=mcs_band)
-                    torch.prod(1 - m * alpha, 0, out=inv_band)
+                    torch.amax(m.unsqueeze(2 if cpu else 3) * colors, 0, out=mcs_band)
+                    torch.prod(1 - m * alpha, 0, out=inv_band[..., 0])
+                mcs = mcs.transpose(1, 2) if cpu else mcs
             im = self.im if tensor_image else torch.from_numpy(self.im)  # blend in one float buffer, cast on device
             im.copy_(im.to(device).float().div_(255.0).mul_(inv_alpha_masks).add_(mcs).mul_(255).byte().to(im.device))
 
@@ -680,7 +683,9 @@ class Annotator:
         im = self.result(pil=True)
         if IS_JUPYTER:
             try:
-                display(im)  # noqa - display() function only available in ipython environments
+                from IPython.display import display
+
+                display(im)
             except ImportError as e:
                 LOGGER.warning(f"Unable to display image in Jupyter notebooks: {e}")
         else:
@@ -1149,7 +1154,7 @@ def plot_multitrain_results(scores: dict, key: str = "fitness", save_dir=Path())
 
     Args:
         scores (dict): Mapping of dataset name to its scalar metric value.
-        key (str): Name of the plotted metric, used as the y-axis label.
+        key (str): Name of the plotted metric, used in the chart title.
         save_dir (str | Path): Directory to save the 'multitrain_results.svg' figure.
 
     Returns:
@@ -1187,34 +1192,22 @@ def plot_depth_panels(
         titles (list, optional): List of column labels, drawn in a 24 px header strip. None keeps the strip-free layout.
         max_images (int): Maximum number of rows.
     """
-    preds = [p.unsqueeze(1) if p.ndim == 3 else p for p in preds]
     h, w = imgs.shape[-2:]
     rows = []
     for i in range(min(imgs.shape[0], max_images)):
         rgb = (imgs[i].detach().float().cpu().clamp(0, 1).numpy() * 255).astype(np.uint8).transpose(1, 2, 0)
         panels = [cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)]
 
-        if gt is not None:
-            g = gt[i, 0] if gt.ndim == 4 else gt[i]
-            gv = g[g > 0]
-            vmin = float(gv.min()) if gv.numel() else 0.0
-            vmax = float(gv.max()) if gv.numel() else 1.0
-            d = g.detach().float().cpu().numpy() if isinstance(g, torch.Tensor) else np.asarray(g, np.float32)
+        vmin = vmax = None
+        for j, src in enumerate([gt, *preds] if gt is not None else preds):
+            d = src[i, 0] if src.ndim == 4 else src[i]
+            d = d.detach().float().cpu().numpy() if isinstance(d, torch.Tensor) else np.asarray(d, np.float32)
+            if gt is not None and j == 0:
+                dv = d[d > 0]
+                vmin, vmax = (float(dv.min()), float(dv.max())) if dv.size else (0.0, 1.0)
             panels.append(
                 cv2.resize(colorize_depth(d, vmin, vmax, mode="metric"), (w, h), interpolation=cv2.INTER_NEAREST)
             )
-        else:
-            # No GT: scale each prediction by its own valid range.
-            vmin = vmax = None
-
-        for p in preds:
-            d = p[i, 0] if p.ndim == 4 else p[i]
-            d = d.detach().float().cpu().numpy() if isinstance(d, torch.Tensor) else np.asarray(d, np.float32)
-            lo, hi = vmin, vmax
-            if lo is None or hi is None:
-                dv = d[d > 0]
-                lo, hi = (float(dv.min()), float(dv.max())) if dv.size else (0.0, 1.0)
-            panels.append(cv2.resize(colorize_depth(d, lo, hi, mode="metric"), (w, h), interpolation=cv2.INTER_NEAREST))
 
         rows.append(np.hstack(panels))
     grid = np.vstack(rows)

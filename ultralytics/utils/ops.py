@@ -240,10 +240,8 @@ def scale_boxes(
     if not len(boxes):
         return boxes
     if ratio_pad is None:  # calculate from img0_shape
-        gain = min(img1_shape[0] / img0_shape[0], img1_shape[1] / img0_shape[1])  # gain  = old / new
-        new_h, new_w = (max(round(x * gain), 1) for x in img0_shape[:2])  # LetterBox rounds each side
+        pad_y, pad_x, new_h, new_w = letterbox_span(img1_shape, img0_shape)
         gain_y, gain_x = new_h / img0_shape[0], new_w / img0_shape[1]
-        pad_x, pad_y = round((img1_shape[1] - new_w) / 2 - 0.1), round((img1_shape[0] - new_h) / 2 - 0.1)
     else:
         gain_y, gain_x = ratio_pad[0]
         pad_x, pad_y = ratio_pad[1]
@@ -374,14 +372,13 @@ def xywh2xyxy(x):
     if isinstance(x, (list, tuple)):
         x = np.asarray(x, dtype=np.float32)  # float so odd integer boxes keep fractional centers
     assert x.shape[-1] == 4, f"input shape last dimension expected 4 but input shape is {x.shape}"
+    if isinstance(x, torch.Tensor) and x.is_floating_point():
+        xy, wh = x[..., :2], x[..., 2:]
+        return torch.cat((torch.sub(xy, wh, alpha=0.5), torch.add(xy, wh, alpha=0.5)), -1)
     y = empty_like(x)
-    if isinstance(x, torch.Tensor):
-        xy, wh = x[..., :2], x[..., 2:] / 2
-        y[..., :2], y[..., 2:] = xy - wh, xy + wh
-    else:
-        for i in range(2):
-            center, half = x[..., i], x[..., i + 2] / 2
-            y[..., i], y[..., i + 2] = center - half, center + half
+    for i in range(2):
+        center, half = x[..., i], x[..., i + 2] / 2
+        y[..., i], y[..., i + 2] = center - half, center + half
     return y
 
 
@@ -816,7 +813,7 @@ def scale_masks(
     if mode == "bilinear" and masks.is_cuda and not torch.is_grad_enabled():
         # CUDA bilinear forward is deterministic. F.interpolate decomposes it to provide a deterministic backward.
         return torch.ops.aten.upsample_bilinear2d(masks, (im0_h, im0_w), False)
-    return F.interpolate(masks, shape, mode=mode)
+    return F.interpolate(masks, (im0_h, im0_w), mode=mode)
 
 
 def scale_coords(img1_shape, coords, img0_shape, ratio_pad=None, normalize: bool = False, padding: bool = True):
@@ -836,11 +833,9 @@ def scale_coords(img1_shape, coords, img0_shape, ratio_pad=None, normalize: bool
     """
     img0_h, img0_w = img0_shape[:2]  # supports both HWC or HW shapes
     if ratio_pad is None:  # calculate from img0_shape
-        img1_h, img1_w = img1_shape[:2]  # supports both HWC or HW shapes
-        gain = min(img1_h / img0_h, img1_w / img0_w)  # gain  = old / new
-        new_h, new_w = (max(round(x * gain), 1) for x in (img0_h, img0_w))  # LetterBox rounds each side
+        pad_y, pad_x, new_h, new_w = letterbox_span(img1_shape, img0_shape)
         gain_y, gain_x = new_h / img0_h, new_w / img0_w
-        pad = round((img1_w - new_w) / 2 - 0.1), round((img1_h - new_h) / 2 - 0.1)
+        pad = pad_x, pad_y
     else:
         gain_y, gain_x = ratio_pad[0]
         pad = ratio_pad[1]

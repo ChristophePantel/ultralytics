@@ -15,6 +15,7 @@ import torch
 from ultralytics.nn.modules import Detect, Pose, Segment
 from ultralytics.utils import IS_DEBIAN, IS_DEBIAN_BOOKWORM, IS_RASPBERRYPI, IS_UBUNTU, LOGGER, PREDICT_IOU, WINDOWS
 from ultralytics.utils.checks import check_apt_requirements, check_requirements
+from ultralytics.utils.export.onnx import add_onnx_metadata
 from ultralytics.utils.patches import onnx_export_patch
 from ultralytics.utils.tal import make_anchors
 from ultralytics.utils.torch_utils import copy_attr
@@ -161,7 +162,7 @@ class NMSWrapper(torch.nn.Module):
             score_threshold (float): Score threshold for non-maximum suppression.
             iou_threshold (float): Intersection over union threshold for non-maximum suppression.
             max_detections (int): The number of detections to return.
-            task (str): Task type, one of 'detect', 'pose', or 'segment'.
+            task (str): Task type, one of 'detect', 'segment', or 'pose'.
         """
         super().__init__()
         self.model = model
@@ -217,8 +218,8 @@ def torch2imx(
     """Export YOLO model to IMX format for deployment on Sony IMX500 devices.
 
     This function quantizes a YOLO model using Model Compression Toolkit (MCT) and exports it to IMX format compatible
-    with Sony IMX500 edge devices. It supports both YOLOv8n and YOLO11n models for detection, segmentation, pose
-    estimation, and classification tasks.
+    with Sony IMX500 edge devices. It supports both YOLOv8n and YOLO11n models for detection, segmentation,
+    classification, and pose estimation tasks.
 
     Args:
         model (torch.nn.Module): The YOLO model to export. Must be YOLOv8n or YOLO11n.
@@ -248,7 +249,7 @@ def torch2imx(
 
     Notes:
         - Auto-installs Java>=17, model-compression-toolkit, imx500-converter, and related packages if not present
-        - Only supports YOLOv8n and YOLO11n models (detection, segmentation, pose, and classification tasks)
+        - Only supports YOLOv8n and YOLO11n models (detection, segmentation, classification, and pose tasks)
         - Output includes quantized ONNX model, IMX binary, and labels.txt file
     """
     # Install Java>=17, checked again after the install so a missing Java fails before the packages and quantization
@@ -269,10 +270,9 @@ def torch2imx(
 
     check_requirements(
         (
-            "model-compression-toolkit>=2.4.1",
+            "model-compression-toolkit>=2.4.4",
             "edge-mdt-cl>=1.1.0",
             "edge-mdt-tpc>=1.2.0",
-            "pydantic<2.12",
             "imx500-converter[pt]>=3.18.2",
             "pulp<4",  # MCT 2.5.1 fails with PuLP 4, fixed in SonySemiconductorSolutions/mct-model-optimization#1696
         )
@@ -352,12 +352,7 @@ def torch2imx(
             model=quant_model, save_model_path=onnx_model, repr_dataset=representative_dataset_gen
         )
 
-    model_onnx = onnx.load(onnx_model)  # load onnx model
-    for k, v in (metadata or {}).items():
-        meta = model_onnx.metadata_props.add()
-        meta.key, meta.value = k, str(v)
-
-    onnx.save(model_onnx, onnx_model)
+    onnx.save(add_onnx_metadata(onnx.load(onnx_model), metadata), onnx_model)
 
     # Find imxconv-pt binary - check venv bin directory first, then PATH
     bin_dir = Path(sys.executable).parent

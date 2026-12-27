@@ -22,15 +22,21 @@ from .utils import bias_init_with_prob
 
 __all__ = (
     "OBB",
+    "OBB26",
     "Classify",
     "Depth",
     "Detect",
+    "LRPCHead",
     "Pose",
+    "Pose26",
     "RTDETRDecoder",
     "Segment",
+    "Segment26",
     "SemanticSegment",
+    "WorldDetect",
     "YOLOEDetect",
     "YOLOESegment",
+    "YOLOESegment26",
     "v10Detect",
 )
 
@@ -240,6 +246,7 @@ class Detect(nn.Module):
         for head in heads:
             for i, (a, b) in enumerate(zip(head["box_head"], head["cls_head"])):  # from
                 a[-1].bias.data[:] = 2.0  # box
+                a[-1].bias.data.view(4, -1)[:, 16:] = -8.0  # start at the box size of 16 bins
                 b[-1].bias.data[: self.nc] = math.log(
                     5 / self.nc / (640 / self.stride[i]) ** 2
                 )  # cls (.01 objects, 80 classes, 640 img)
@@ -941,7 +948,7 @@ class WorldDetect(Detect):
         self.cv3 = nn.ModuleList(nn.Sequential(Conv(x, c3, 3), Conv(c3, c3, 3), nn.Conv2d(c3, embed, 1)) for x in ch)
         self.cv4 = nn.ModuleList(BNContrastiveHead(embed) if with_bn else ContrastiveHead() for _ in ch)
 
-    def forward(self, x: list[torch.Tensor], text: torch.Tensor) -> dict[str, torch.Tensor] | tuple:
+    def forward(self, x: list[torch.Tensor], text: torch.Tensor) -> dict[str, torch.Tensor] | torch.Tensor | tuple:
         """Concatenate and return predicted bounding boxes and class probabilities.
 
         Args:
@@ -1016,7 +1023,9 @@ class LRPCHead(nn.Module):
         linear.bias.data = conv.bias.data
         return linear
 
-    def forward(self, cls_feat: torch.Tensor, loc_feat: torch.Tensor, conf: float) -> tuple[tuple, torch.Tensor]:
+    def forward(
+        self, cls_feat: torch.Tensor, loc_feat: torch.Tensor, conf: float
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
         """Process classification and localization features to generate detection proposals.
 
         Args:
@@ -1199,7 +1208,7 @@ class YOLOEDetect(Detect):
         assert vpe.ndim == 3  # (B, N, D)
         return vpe
 
-    def forward(self, x: list[torch.Tensor]) -> torch.Tensor | tuple:
+    def forward(self, x: list[torch.Tensor]) -> dict[str, torch.Tensor] | torch.Tensor | tuple:
         """Process features with class prompt embeddings to generate detections.
 
         Args:
@@ -1276,12 +1285,12 @@ class YOLOEDetect(Detect):
 
     def bias_init(self):
         """Initialize Detect() biases, WARNING: requires stride availability."""
+        super().bias_init()
         if self.is_fused:  # text embeddings are fused into cls_head, which then initializes like Detect
-            return super().bias_init()
+            return
         heads = [self.one2many] + ([self.one2one] if getattr(self, "one2one_cv2", None) is not None else [])
         for head in heads:
-            for i, (a, b, c) in enumerate(zip(head["box_head"], head["cls_head"], head["contrastive_head"])):
-                a[-1].bias.data[:] = 2.0  # box
+            for i, (b, c) in enumerate(zip(head["cls_head"], head["contrastive_head"])):
                 b[-1].bias.data[:] = 0.0
                 c.bias.data[:] = math.log(5 / self.nc / (640 / self.stride[i]) ** 2)
 

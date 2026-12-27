@@ -325,6 +325,8 @@ class KeypointLoss(nn.Module):
 class v8DetectionLoss:
     """Criterion class for computing training losses for YOLOv8 object detection."""
 
+    assigner_class = TaskAlignedAssigner
+
     def __init__(
         self, model: torch.nn.Module, tal_topk: int = 10, tal_topk2: int | None = None
     ):  # model must be de-paralleled
@@ -349,13 +351,14 @@ class v8DetectionLoss:
         if self.class_weights is not None:
             self.class_weights = self.class_weights.to(device).view(1, 1, -1)
 
-        self.assigner = TaskAlignedAssigner(
+        self.assigner = self.assigner_class(
             topk=tal_topk,
             num_classes=self.nc,
             alpha=0.5,
             beta=6.0,
             stride=self.stride.tolist(),
             topk2=tal_topk2,
+            reg_max=m.reg_max,
         )
         self.bbox_loss = BboxLoss(m.reg_max).to(device)
         self.proj = torch.arange(m.reg_max, dtype=torch.float, device=device)
@@ -554,7 +557,9 @@ class v8SegmentationLoss(v8DetectionLoss):
                 if not self.overlap:
                     # Count covered pixels per image with integers for deterministic index_add_ on MPS.
                     counts = torch.zeros(batch_size, 1, *size, dtype=torch.int32, device=self.device)
-                    present = counts.index_add_(0, batch["batch_idx"].view(-1).long(), (present != 0).int())
+                    present = counts.index_add_(
+                        0, batch["batch_idx"].view(-1).long().to(self.device), (present != 0).int()
+                    )
                 sem_masks = masks.new_zeros(batch_size, self.nc, *size)
                 sem_masks.scatter_(1, sem_idx.long(), (present != 0).float())  # zero at uncovered pixels
 
@@ -629,9 +634,10 @@ class v8SegmentationLoss(v8DetectionLoss):
                 n += counts[j]
                 j += 1
             if n:
-                # Only the prototype product is per image: (1, n_i, 32) @ (1, 32, h*w) -> (1, n_i, h*w)
-                pred_mask = [torch.bmm(c[None], p[None]) for c, p in zip(coefs[i:j], protos[i:j])]
-                pred_mask = (torch.cat(pred_mask, 1) if j - i > 1 else pred_mask[0]).view(n, mask_h, mask_w)
+                # Only the prototype product is per image: (n_i, 32) @ (32, h*w) -> (n_i, h*w), 2D as torch.bmm gradients
+                # are wrong on M1/M2 MPS above 32766 mask pixels https://github.com/pytorch/pytorch/issues/195163
+                pred_mask = [c @ p for c, p in zip(coefs[i:j], protos[i:j])]
+                pred_mask = (torch.cat(pred_mask) if j - i > 1 else pred_mask[0]).view(n, mask_h, mask_w)
                 if self.overlap:
                     gt_mask = [m == g for m, g in zip(masks[i:j], ids[i:j])]
                     gt_mask = (torch.cat(gt_mask) if j - i > 1 else gt_mask[0]).float()
@@ -647,11 +653,7 @@ class v8SegmentationLoss(v8DetectionLoss):
 class SegmentLoss26(v8SegmentationLoss):
     """Criterion class for YOLO26 segmentation, whose task-aligned assignment also scores each predicted mask."""
 
-    def __init__(self, model: torch.nn.Module, tal_topk: int = 10, tal_topk2: int | None = None):
-        """Initialize the segmentation loss with the mask-aware SegTaskAlignedAssigner; model must be de-paralleled."""
-        super().__init__(model, tal_topk, tal_topk2)
-        args = {k: getattr(self.assigner, k) for k in ("topk", "topk2", "num_classes", "alpha", "beta", "stride")}
-        self.assigner = SegTaskAlignedAssigner(**args)
+    assigner_class = SegTaskAlignedAssigner
 
     def get_assigned_targets_and_loss(self, preds: dict[str, torch.Tensor], batch: dict[str, Any]) -> tuple:
         """Assign with mask coefficients, prototype-pixel scales, prototypes and per-object ground-truth masks."""
@@ -768,10 +770,10 @@ class v8PoseLoss(v8DetectionLoss):
 
     def _batch_keypoints(self, batch: dict[str, Any], batch_size: int, imgsz: torch.Tensor) -> torch.Tensor:
         """Pad ground-truth keypoints into per-image pixel slots (batch_size, max_objects, K, 3) in batch order."""
-        keypoints = batch["keypoints"].to(self.device).float()
+        keypoints = batch["keypoints"].float().to(self.device)
         if keypoints.shape[-1] == 2:  # no visibility flag: every keypoint counts
             keypoints = torch.cat((keypoints, torch.ones_like(keypoints[..., :1])), -1)
-        batch_idx = batch["batch_idx"].flatten().long()
+        batch_idx = batch["batch_idx"].flatten().long().to(self.device)
         counts = torch.bincount(batch_idx, minlength=batch_size)
         batched = keypoints.new_zeros((batch_size, int(counts.max()), *keypoints.shape[1:]))
         within_idx = torch.arange(len(batch_idx), device=keypoints.device) - (counts.cumsum(0) - counts)[batch_idx]
@@ -830,6 +832,8 @@ class v8PoseLoss(v8DetectionLoss):
 class PoseLoss26(v8PoseLoss):
     """Criterion class for computing training losses for YOLO26 pose estimation with RLE loss support."""
 
+    assigner_class = PoseTaskAlignedAssigner
+
     def __init__(
         self, model: torch.nn.Module, tal_topk: int = 10, tal_topk2: int | None = None
     ):  # model must be de-paralleled
@@ -845,8 +849,7 @@ class PoseLoss26(v8PoseLoss):
             self.target_weights = (
                 torch.from_numpy(RLE_WEIGHT).to(self.device) if is_pose else torch.ones(nkpt, device=self.device)
             )
-        args = {k: getattr(self.assigner, k) for k in ("topk", "topk2", "num_classes", "alpha", "beta", "stride")}
-        self.assigner = PoseTaskAlignedAssigner(self.keypoint_loss.sigmas, **args)
+        self.assigner.sigmas = self.keypoint_loss.sigmas
 
     @staticmethod
     def kpts_decode(anchor_points: torch.Tensor, pred_kpts: torch.Tensor) -> torch.Tensor:
@@ -918,18 +921,12 @@ class v8ClassificationLoss:
 class v8OBBLoss(v8DetectionLoss):
     """Calculates losses for object detection, classification, and box distribution in rotated YOLO models."""
 
+    assigner_class = RotatedTaskAlignedAssigner
+
     def __init__(self, model: torch.nn.Module, tal_topk: int = 10, tal_topk2: int | None = None):
         """Initialize v8OBBLoss with model, assigner, and rotated bbox loss; model must be de-paralleled."""
-        super().__init__(model, tal_topk=tal_topk)
+        super().__init__(model, tal_topk, tal_topk2)
         self.loss_names = (*self.loss_names, "angle_loss")
-        self.assigner = RotatedTaskAlignedAssigner(
-            topk=tal_topk,
-            num_classes=self.nc,
-            alpha=0.5,
-            beta=6.0,
-            stride=self.stride.tolist(),
-            topk2=tal_topk2,
-        )
         self.bbox_loss = RotatedBboxLoss(self.reg_max).to(self.device)
 
     def preprocess(self, targets: torch.Tensor, batch_size: int, scale_tensor: torch.Tensor) -> torch.Tensor:
@@ -963,8 +960,8 @@ class v8OBBLoss(v8DetectionLoss):
             mask_gt = gt_bboxes.sum(2, keepdim=True).gt_(0.0)
         except RuntimeError as e:
             raise TypeError(
-                "ERROR ❌ OBB dataset incorrectly formatted or not a OBB dataset.\n"
-                "This error can occur when incorrectly training a 'OBB' model on a 'detect' dataset, "
+                "ERROR ❌ OBB dataset incorrectly formatted or not an OBB dataset.\n"
+                "This error can occur when incorrectly training an 'OBB' model on a 'detect' dataset, "
                 "i.e. 'yolo train model=yolo26n-obb.pt data=coco8.yaml'.\nVerify your dataset is a "
                 "correctly formatted 'OBB' dataset using 'data=dota8.yaml' "
                 "as an example.\nSee https://docs.ultralytics.com/datasets/obb for help."

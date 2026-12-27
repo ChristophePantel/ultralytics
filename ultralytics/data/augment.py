@@ -576,7 +576,7 @@ class Mosaic(BaseMixTransform):
                 elif i == 8:  # top left
                     c = s - w, s + h0 - hp - h, s, s + h0 - hp
                 padw, padh = c[:2]
-                x1, y1, x2, y2 = (max(x, 0) for x in c)
+                x1, y1, x2, y2 = (min(max(x, 0), s * 3) for x in c)
                 layout.append(
                     {
                         "labels_patch": labels_patch,
@@ -936,7 +936,7 @@ class CutMix(BaseMixTransform):
         labels2 = labels["mix_labels"][0]
         area = cut_areas[np.random.choice(idx)]  # randomly select one
         ioa2 = bbox_ioa(area[None], labels2["instances"].bboxes).squeeze(0)
-        indexes2 = np.nonzero(ioa2 >= (0.01 if len(labels["instances"].segments) else 0.1))[0]
+        indexes2 = np.nonzero(ioa2 >= (0.01 if len(labels2["instances"].segments) else 0.1))[0]
         if len(indexes2) == 0 and labels.get("semantic_mask") is None:  # semantic masks need no source instance
             params["skip"] = True
             return params
@@ -1045,7 +1045,7 @@ class RandomPerspective(BaseTransform):
         apply_bboxes: Transform bounding boxes using the affine matrix.
         apply_segments: Transform segments and generate new bounding boxes.
         apply_keypoints: Transform keypoints using the affine matrix.
-        box_candidates: Filter transformed bounding boxes based on size and aspect ratio.
+        box_candidates: Filter transformed bounding boxes based on size.
 
     Examples:
         >>> transform = RandomPerspective(degrees=10, translate=0.1, scale=0.1, shear=10)
@@ -1177,7 +1177,7 @@ class RandomPerspective(BaseTransform):
         return labels
 
     def apply_instances(self, labels: dict[str, Any], params: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Apply the affine transformation to object instances and filter out overly distorted ones.
+        """Apply the affine transformation to object instances and filter out those that become too small.
 
         Args:
             labels (dict[str, Any]): Dictionary containing 'instances' and 'cls'.
@@ -1359,15 +1359,14 @@ class RandomPerspective(BaseTransform):
         box1: np.ndarray,
         box2: np.ndarray,
         wh_thr: int = 2,
-        ar_thr: int = 100,
         area_thr: float = 0.1,
         eps: float = 1e-16,
     ) -> np.ndarray:
-        """Compute candidate boxes for further processing based on size and aspect ratio criteria.
+        """Compute candidate boxes for further processing based on size criteria.
 
         This method compares boxes before and after augmentation to determine if they meet specified thresholds for
-        width, height, aspect ratio, and area. It's used to filter out boxes that have been overly distorted or reduced
-        by the augmentation process.
+        width, height, and area. It's used to filter out boxes that have been overly reduced by the augmentation
+        process.
 
         Args:
             box1 (np.ndarray): Original boxes before augmentation, shape (4, N) where N is the number of boxes. Format
@@ -1376,7 +1375,6 @@ class RandomPerspective(BaseTransform):
                 absolute coordinates.
             wh_thr (int): Width and height threshold in pixels. Boxes smaller than this in either dimension are
                 rejected.
-            ar_thr (int): Aspect ratio threshold. Boxes with an aspect ratio greater than this value are rejected.
             area_thr (float): Area ratio threshold. Boxes with an area ratio (new/old) less than this value are
                 rejected.
             eps (float): Small epsilon value to prevent division by zero.
@@ -1395,8 +1393,7 @@ class RandomPerspective(BaseTransform):
         """
         w1, h1 = box1[2] - box1[0], box1[3] - box1[1]
         w2, h2 = box2[2] - box2[0], box2[3] - box2[1]
-        ar = np.maximum(w2 / (h2 + eps), h2 / (w2 + eps))  # aspect ratio
-        return (w2 > wh_thr) & (h2 > wh_thr) & (w2 * h2 / (w1 * h1 + eps) > area_thr) & (ar < ar_thr)  # candidates
+        return (w2 > wh_thr) & (h2 > wh_thr) & (w2 * h2 / (w1 * h1 + eps) > area_thr)  # candidates
 
 
 class RandomHSV(BaseTransform):
@@ -1803,7 +1800,7 @@ class LetterBox(BaseTransform):
             img = pad_img
 
         labels["img"] = img
-        labels["resized_shape"] = params["new_shape"]
+        labels["resized_shape"] = img.shape[:2]
         return labels
 
     def apply_semantic(self, labels: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
@@ -2177,10 +2174,10 @@ class Albumentations(BaseTransform):
         Examples:
             >>> transform = Albumentations(p=0.5)
             >>> labels = {
-            ...     "img": np.random.rand(640, 640, 3),
+            ...     "img": np.random.randint(0, 255, (640, 640, 3), dtype=np.uint8),
             ...     "cls": np.array([0, 1]),
             ...     "instances": Instances(
-            ...         bboxes=np.array([[0, 0, 1, 1], [0.5, 0.5, 0.8, 0.8]]), segments=np.zeros((0, 1000, 2))
+            ...         bboxes=np.array([[0.5, 0.5, 0.4, 0.4], [0.5, 0.5, 0.8, 0.8]]), segments=np.zeros((0, 1000, 2))
             ...     ),
             ... }
             >>> augmented = transform(labels)
@@ -2252,7 +2249,9 @@ class Albumentations(BaseTransform):
                     xy = moved[n:annotation_points].reshape(*keypoints.shape[:2], 2)[i]
                     out = ((xy < 0) | (xy > (w, h))).any(-1, keepdims=True)
                     gone = lost[n:annotation_points].reshape(*keypoints.shape[:2], 1)[i] | out
-                    keypoints = np.concatenate((xy.clip(0, (w, h)), np.where(gone, 0, keypoints[i][..., 2:])), -1)
+                    keypoints = np.concatenate(
+                        (xy.clip(0, (w, h)), np.where(gone, 0, keypoints[i][..., 2:])), -1, dtype=np.float32
+                    )
                     anchors = moved[annotation_points:]
                     a, b = anchors[1] - anchors[0], anchors[2] - anchors[0]
                     reflected = not lost[annotation_points:].any() and a[0] * b[1] - a[1] * b[0] < 0
@@ -2413,18 +2412,19 @@ class Format(BaseTransform):
                     f"mask_ratio={self.mask_ratio} downsamples imgsz={(h, w)} masks to zero size; use mask_ratio <= {min(h, w)}"
                 )
             if nl:
-                masks, instances, cls = self._format_segments(instances, cls, w, h)
-                masks = torch.from_numpy(masks)
+                mask_array, instances, cls = self._format_segments(instances, cls, w, h)
+                masks = torch.from_numpy(mask_array)
                 cls_tensor = torch.from_numpy(cls.squeeze(1))
                 if not masks.shape[0] or not cls_tensor.numel():
                     sem_masks = torch.zeros(h // self.mask_ratio, w // self.mask_ratio)
                 elif self.mask_overlap:
                     sem_masks = cls_tensor[masks[0].long() - 1]  # (H, W) from (1, H, W) instance indices
                 else:
-                    # Create sem_masks consistent with mask_overlap=True: the smallest covering instance wins
-                    weights = masks.sum(axis=(1, 2))
-                    key = torch.where(masks.bool(), weights[:, None, None], weights.max() + 1)  # (N, H, W)
-                    sem_masks = cls_tensor[key.min(0).indices] * masks.any(0)  # (H, W), 0 where uncovered
+                    # Paint smaller instances last, reversing stable order so the first wins equal-area ties.
+                    semantic = np.zeros(masks.shape[1:], dtype=np.float32)
+                    for i in np.argsort([cv2.countNonZero(m) for m in mask_array], kind="stable")[::-1]:
+                        semantic[mask_array[i].view(bool)] = cls[i, 0]
+                    sem_masks = torch.from_numpy(semantic)
             else:
                 masks = torch.zeros(1 if self.mask_overlap else nl, h // self.mask_ratio, w // self.mask_ratio)
                 sem_masks = torch.zeros(h // self.mask_ratio, w // self.mask_ratio)
@@ -2648,12 +2648,12 @@ class LoadVisualPrompt(BaseTransform):
         if bboxes is not None:
             if isinstance(bboxes, np.ndarray):
                 bboxes = torch.from_numpy(bboxes)
-            bboxes *= self.scale_factor
+            bboxes = bboxes * self.scale_factor
             masks = self.make_mask(bboxes, *masksz).float()
         elif masks is not None:
             if isinstance(masks, np.ndarray):
                 masks = torch.from_numpy(masks)  # (N, H, W)
-            masks = F.interpolate(masks.unsqueeze(1), masksz, mode="nearest").squeeze(1).float()
+            masks = F.interpolate(masks.unsqueeze(1).float(), masksz, mode="nearest").squeeze(1)
         else:
             raise ValueError("LoadVisualPrompt must have bboxes or masks in the label")
         if not isinstance(category, torch.Tensor):
@@ -2822,7 +2822,7 @@ def v8_transforms(dataset, imgsz: int, hyp: IterableSimpleNamespace) -> Compose:
         ...     }
         ... )
         >>> transforms = v8_transforms(dataset, imgsz=640, hyp=hyp)
-        >>> augmented_data = transforms(dataset[0])
+        >>> augmented_data = transforms(dataset.get_image_and_label(0))
 
         >>> # With custom albumentations
         >>> import albumentations as A
@@ -2995,7 +2995,7 @@ def classify_augmentations(
     if auto_augment:
         assert isinstance(auto_augment, str), f"Provided argument should be string, but got type {type(auto_augment)}"
         # color jitter is typically disabled if AA/RA on,
-        # this allows override without breaking old hparm cfgs
+        # this allows override without breaking old hparam cfgs
         disable_color_jitter = not force_color_jitter
 
         if auto_augment == "randaugment":
