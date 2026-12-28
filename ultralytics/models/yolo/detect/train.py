@@ -174,20 +174,20 @@ class DetectionTrainer(BaseTrainer):
             model.load(weights)
         return model
 
-    def get_validator(self):
-        """Return a DetectionValidator for YOLO model validation."""
-        # (CP/IRIT): Add knowledge model loss names
-        # Check if this is the appropriate place ?
-        if self.use_km_scores:
-            if self.use_km_losses:
-                self.loss_names = "box_loss", "conf_loss", "cls_loss", "km_loss", "dfl_loss"
-            else:
-                self.loss_names = "box_loss", "conf_loss", "cls_loss", "dfl_loss"
-        else:
-            self.loss_names = "box_loss", "conf_loss", "dfl_loss"
-        return validator_cls(
-            self.test_loader, save_dir=self.save_dir, args=copy(self.args), _callbacks=self.callbacks
-        )
+    # def get_validator(self):
+    #     """Return a DetectionValidator for YOLO model validation."""
+    #     # (CP/IRIT): Add knowledge model loss names
+    #     # Check if this is the appropriate place ?
+    #     if self.use_km_scores:
+    #         if self.use_km_losses:
+    #             self.loss_names = "box_loss", "conf_loss", "cls_loss", "km_loss", "dfl_loss"
+    #         else:
+    #             self.loss_names = "box_loss", "conf_loss", "cls_loss", "dfl_loss"
+    #     else:
+    #         self.loss_names = "box_loss", "conf_loss", "dfl_loss"
+    #     return self.validator_cls(
+    #         self.test_loader, save_dir=self.save_dir, args=copy(self.args), _callbacks=self.callbacks
+    #     )
 
     def _build_train_pipeline(self):
         """Build the training pipeline and align the default detection limit with observed dataset object counts."""

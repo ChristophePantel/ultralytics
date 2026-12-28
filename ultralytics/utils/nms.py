@@ -164,23 +164,32 @@ def non_max_suppression(
             pass
         # COMMENT (CP/IRIT): extract prediction components (box coordinates, class/box confidence scores, variant scores, additional data
         if use_km_scores:
-            box, cls, km_scores, mask = prediction.transpose(-1, -2)[b, a].split((4, nc, nc, extra), 1)
+            box, conf_scores, km_scores, mask = prediction.transpose(-1, -2)[b, a].split((4, nc, nc, extra), 1)
         else:
-            box, cls, mask = prediction.transpose(-1, -2)[b, a].split((4, nc, extra), 1)
+            box, conf_scores, mask = prediction.transpose(-1, -2)[b, a].split((4, nc, extra), 1)
         if multi_label:
             # COMMENT (CP/IRIT): candidate selection based only on box/class confidence, i is row (candidate index), j is column (class number)
             # TODO (CP/IRIT): use KM scores to select variant
-            i, j = torch.where(cls > conf_thres)
+            i, j = torch.where(conf_scores > conf_thres)
             # COMMENT (CP/IRIT): extract prediction components from selected candidates (box coordinates, class/box confidence value, additional data
-            if use_km_scores:
-                box, conf, mask, b, a = box[i], cls[i, j], mask[i], b[i], a[i]
+            if use_scores:
+                if use_km_scores:
+                    box, conf, scores, mask, b, a = box[i], conf_scores[i, j], conf_scores[i,:], km_scores[i,:], mask[i], b[i], a[i]
+                else:
+                    box, conf, scores, mask, b, a = box[i], conf_scores[i, j], conf_scores[i,:], mask[i], b[i], a[i]
             else:
-                box, conf, mask, b, a = box[i], cls[i, j], mask[i], b[i], a[i]
+                box, conf, mask, b, a = box[i], conf_scores[i, j], mask[i], b[i], a[i]
         else:  # older torch cannot reduce an empty tensor
-            conf, j = cls.max(1) if len(cls) else (cls[:, 0], cls[:, 0].long())
+            conf, j = conf_scores.max(1) if len(conf_scores) else (conf_scores[:, 0], conf_scores[:, 0].long())
     boxes_xy = box if rotated else xywh2xyxy(box)
     # COMMENT (CP/IRIT): Detections matrix nx6 (xyxy, conf, cls) plus extra channels
-    det = torch.cat((boxes_xy, conf[:, None], j[:, None].float(), *((mask,) if extra else ())), 1)
+    if use_scores:
+        if use_km_scores:
+            det = torch.cat((boxes_xy, conf[:, None], j[:, None].float(), *((mask,) if extra else ())), 1)
+        else:
+            det = torch.cat((boxes_xy, conf[:, None], j[:, None].float(), *((mask,) if extra else ())), 1)
+    else:
+        det = torch.cat((boxes_xy, conf[:, None], j[:, None].float(), *((mask,) if extra else ())), 1)
     if classes is not None:  # filter by class
         filt = (det[:, 5:6] == classes).any(1)
         det, b, a = det[filt], b[filt], a[filt]

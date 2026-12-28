@@ -68,10 +68,10 @@ class DetectionValidator(BaseValidator):
         self._coco_cache = {}
         self.iouv = torch.linspace(0.5, 0.95, 10)  # IoU vector for mAP50-95
         self.niou = self.iouv.numel()
-        if self.use_km_metrics:
-            self.metrics = metrics_cls_km(threshold=self.km_metrics_threshold)
-        else:
-            self.metrics = metrics_cls()
+        # if self.use_km_metrics:
+        #     self.metrics = self.metrics_cls_km(threshold=self.km_metrics_threshold)
+        # else:
+        #     self.metrics = self.metrics_cls()
         self.bce_calculator = nn.BCELoss(reduction="none")
         self.count = 0
 

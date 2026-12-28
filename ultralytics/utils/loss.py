@@ -562,7 +562,13 @@ class v8DetectionLoss:
         self.device = device
 
         self.use_dfl = m.reg_max > 1
-        self.loss_names = "box_loss", "cls_loss", "dfl_loss" if self.use_dfl else "l1_loss"
+        if self.use_km_scores:
+            if self.use_km_losses:
+                self.loss_names = "box_loss", "conf_loss", "cls_loss", "km_loss", "dfl_loss" if self.use_dfl else "l1_loss"
+            else:
+                self.loss_names = "box_loss", "conf_loss", "cls_loss", "dfl_loss" if self.use_dfl else "l1_loss"
+        else:
+            self.loss_names = "box_loss", "conf_loss", "dfl_loss" if self.use_dfl else "l1_loss"
 
         # Class weights for handling imbalanced datasets
         self.class_weights = getattr(model, "class_weights", None)

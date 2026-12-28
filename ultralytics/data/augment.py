@@ -2159,6 +2159,7 @@ class Albumentations(BaseTransform):
         p: float = 1.0,
         transforms: list | None = None,
         flip_idx: list[int] | None = None,
+        preserve_obb: bool = False,
         dataset = None,
     ) -> None:
         """Initialize the Albumentations transform object for YOLO bbox formatted parameters.
