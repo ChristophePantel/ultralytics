@@ -347,7 +347,7 @@ def non_max_suppression(
         c = x[:, 5:6] * (0 if agnostic else max_wh)  # classes
 
         # COMMENT (CP/IRIT): confidence scores for each candidate
-        scores = x[:, 4] # scores
+        scores = x[:, 4]  # scores
         # COMMENT (CP/IRIT): boxes (offset by class)
         boxes = torch.cat((x[:, :2] + c, x[:, 2:4], x[:, -1:]), dim=-1) if rotated else x[:, :4] + c
         i = nms_boxes(boxes, scores, iou_thres, rotated=rotated, max_det=max_det)
