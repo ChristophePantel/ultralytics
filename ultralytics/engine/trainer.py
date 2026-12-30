@@ -164,7 +164,7 @@ class BaseTrainer:
         init_seeds(self.args.seed + 1 + RANK, deterministic=self.args.deterministic)
 
         # Dirs
-        self.save_dir = get_save_dir(self.args)
+        self.save_dir = get_save_dir(self.args, mkdir=RANK in {-1, 0})
         self.args.name = self.save_dir.name  # update name for loggers
         self.wdir = self.save_dir / "weights"  # weights dir
         if RANK in {-1, 0}:
@@ -352,13 +352,6 @@ class BaseTrainer:
         if self.resume and ckpt:
             init_seeds(self.args.seed + 2 + RANK + ckpt.get("epoch", -1), deterministic=self.args.deterministic)
         self.model = self.model.to(self.device)
-        # channels_last (NHWC) is CUDA-only: lossless and Tensor-Core friendly there, but numerically wrong
-        # on MPS and no benefit on CPU.
-        channels_last = CUDA_NHWC if self.args.channels_last is None else self.args.channels_last
-        if channels_last and self.device.type == "cuda":
-            self.model = self.model.to(memory_format=torch.channels_last)
-        elif self.args.channels_last:
-            LOGGER.warning(f"'channels_last=True' is only supported on CUDA, ignoring on '{self.device.type}'.")
         self.set_model_attributes()
 
         # Check imgsz
@@ -393,8 +386,6 @@ class BaseTrainer:
         )
         always_freeze_names = [".dfl"]  # always freeze these layers
         freeze_layer_names = [f"model.{x}." for x in freeze_list] + always_freeze_names
-        if isinstance(unwrap_model(self.model), DistillationModel):
-            freeze_layer_names.append("teacher_model.")
         self.freeze_layer_names = freeze_layer_names
         for k, v in self.model.named_parameters():
             # v.register_hook(lambda x: torch.nan_to_num(x))  # NaN to 0 (commented for erratic training results)
@@ -435,11 +426,19 @@ class BaseTrainer:
                 if TORCH_2_4
                 else torch.cuda.amp.GradScaler(enabled=self.amp and self.args.amp != "bf16")
             )
-        # resume training would directly load DistillationModel so check here
-        if self.args.distill_model is not None and not isinstance(unwrap_model(self.model), DistillationModel):
+        if self.args.distill_model is not None:
             self.model = DistillationModel(
                 student_model=self.model, teacher_model=load_checkpoint(self.args.distill_model)[0]
             )
+            if self.resume and ckpt:  # setup_model() restored the student, also restore the trained projector
+                self.model.projector.load_state_dict((ckpt.get("ema") or ckpt["model"]).projector.state_dict())
+        # channels_last (NHWC) is CUDA-only: lossless and Tensor-Core friendly there, but numerically wrong
+        # on MPS and no benefit on CPU.
+        channels_last = CUDA_NHWC if self.args.channels_last is None else self.args.channels_last
+        if channels_last and self.device.type == "cuda":
+            self.model = self.model.to(memory_format=torch.channels_last)
+        elif self.args.channels_last:
+            LOGGER.warning(f"'channels_last=True' is only supported on CUDA, ignoring on '{self.device.type}'.")
         if self.world_size > 1:
             # static_graph=True permits params used >1 time per forward (e.g. flow_model in
             # o2m+o2o pose loss branches) under torch.compile.
@@ -896,32 +895,12 @@ class BaseTrainer:
         if str(self.model).lower().endswith(".pt"):
             weights, ckpt = load_checkpoint(self.model)
             cfg = weights.yaml
-        if self.resume:  # load_checkpoint() returns the student, rebuild a distillation run from its wrapper
-            weights = ckpt.get("ema") or ckpt.get("model")
-        elif isinstance(self.args.pretrained, (str, Path)):
-            weights, _ = load_checkpoint(self.args.pretrained)
-        elif self.args.pretrained is False:
-            weights = None
-
-        # rebuild DistillationModel from resuming checkpoint
-        if isinstance(weights, DistillationModel):
-            if RANK in {-1, 0}:
-                LOGGER.info("Resuming training DistillationModel from checkpoint weights")
-            student_model = self.get_model(cfg=cfg, weights=weights.student_model, verbose=RANK in {-1, 0})
-            student_model.args = self.args
-            # teacher is stripped from the checkpoint to save memory/disk; rebuild it from the distill_model path
-            teacher_model = (
-                weights.teacher_model
-                if weights.teacher_model is not None
-                else load_checkpoint(self.args.distill_model)[0]
-            )
-            model = DistillationModel(student_model=student_model, teacher_model=teacher_model)
-            if getattr(weights, "projector", None) is not None:
-                model.projector.load_state_dict(weights.projector.state_dict())  # restore the trained projector
-            model.criterion = None
-            self.model = model
-        else:
-            self.model = self.get_model(cfg=cfg, weights=weights, verbose=RANK in {-1, 0})  # calls Model(cfg, weights)
+        if not self.resume:
+            if isinstance(self.args.pretrained, (str, Path)):
+                weights, _ = load_checkpoint(self.args.pretrained)
+            elif self.args.pretrained is False:
+                weights = None
+        self.model = self.get_model(cfg=cfg, weights=weights, verbose=RANK in {-1, 0})
         return ckpt
 
     def optimizer_step(self):
@@ -1041,13 +1020,20 @@ class BaseTrainer:
 
     def save_metrics(self, metrics):
         """Save training metrics to a CSV file."""
-        keys, vals = list(metrics.keys()), list(metrics.values())
-        n = len(metrics) + 2  # number of cols
-        t = time.time() - self.train_time_start
+        values = (self.epoch + 1, time.time() - self.train_time_start, *metrics.values())
         self.csv.parent.mkdir(parents=True, exist_ok=True)  # ensure parent directory exists
-        s = "" if self.csv.exists() else ("%s," * n % ("epoch", "time", *keys)).rstrip(",") + "\n"
-        with open(self.csv, "a", encoding="utf-8") as f:
-            f.write(s + ("%.6g," * n % (self.epoch + 1, t, *vals)).rstrip(",") + "\n")
+        header = "" if self.csv.exists() else ",".join(("epoch", "time", *map(str, metrics))) + os.linesep
+        line = (header + ("%.6g," * len(values) % values).rstrip(",") + os.linesep).encode()
+        resume = self.epoch == self.start_epoch > 0 and not header
+        with self.csv.open("r+b" if resume else "ab") as f:
+            if resume:  # Older resumes appended duplicate epochs. Keep the last row for each completed epoch.
+                start = len(f.readline())  # preserve the header
+                history = {float(row.partition(b",")[0]): row for row in f if not row.isspace()}
+                f.seek(start)
+                f.writelines(history[i] for i in sorted(history) if i <= self.epoch)
+            f.write(line)
+            if resume:
+                f.truncate()
 
     def plot_metrics(self):
         """Plot metrics from a CSV file."""
@@ -1365,8 +1351,8 @@ class MultiTrainer:
             mode="train",
             exist_ok=self.args.get("exist_ok", False),
         )
-        self.save_dir = get_save_dir(sweep, name="multitrain")
-        self.save_dir.mkdir(parents=True, exist_ok=True)
+        self.save_dir = get_save_dir(sweep, name="multitrain", mkdir=True)
+        sweep.project = str(self.save_dir)  # nest per-dataset runs inside the sweep directory
         model_name = Path(str(self.args.get("model") or "multitrain_base")).stem
         base_model = self.save_dir / f"{model_name}.pt" if self.trainer is None else None
         if base_model:
@@ -1382,25 +1368,16 @@ class MultiTrainer:
                 name = Path(os.path.abspath(path.parent)).name if path.stem == "data" and parent else path.stem
                 run_name = name
                 try:
+                    save_dir = get_save_dir(sweep, name=name, mkdir=True)
+                    run_name = save_dir.name
                     overrides = {
                         **self.args,
                         "data": data,
-                        "project": str(self.save_dir),  # nest per-dataset runs inside the sweep directory
+                        "project": sweep.project,
                         "name": name,
                         "resume": False,
+                        "save_dir": str(save_dir),
                     }
-                    run = SimpleNamespace(
-                        project=overrides["project"],
-                        name=overrides["name"],
-                        task=overrides.get("task"),
-                        mode="train",
-                        exist_ok=overrides.get("exist_ok", False),
-                        save_dir=None,
-                    )
-                    save_dir = get_save_dir(run)
-                    save_dir.mkdir(parents=True, exist_ok=True)
-                    run_name = save_dir.name
-                    overrides["save_dir"] = str(save_dir)
                     if self.trainer is None:
                         overrides["model"] = str(base_model)
                         overrides.pop("cfg", None)  # already merged here; the CLI would re-apply the file
