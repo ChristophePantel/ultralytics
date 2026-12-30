@@ -167,8 +167,9 @@ class DetectionTrainer(BaseTrainer):
         Returns:
             (torch.nn.Module): Initialized YOLO model.
         """
+         # COMMENT (CP/IRIT): Manage architecture adaptation for Knowledge Model
         model = self.set_model_names_for_load(
-            self.model_cls(cfg, nc=self.data["nc"], ch=self.data.get("channels", 3), verbose=verbose and RANK == -1, **kwargs) # (CP/IRIT): Manage architecture adaptation for Knowledge Model
+            self.model_cls(cfg, nc=self.data["nc"], ch=self.data.get("channels", 3), verbose=verbose and RANK == -1, **kwargs)
         )
         if weights:
             model.load(weights)

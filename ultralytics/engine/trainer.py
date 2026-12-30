@@ -362,7 +362,8 @@ class BaseTrainer:
 
     def _setup_train(self):
         """Configure model, optimizer, dataloaders, and training utilities before the training loop."""
-        ckpt = self.setup_model(use_scores=self.use_scores, use_km=self.use_km, use_km_scores=self.use_km_scores) # (CP/IRIT) Manage architecture adaptation for Knowledge Model
+        # COMMENT (CP/IRIT) Manage architecture adaptation for Knowledge Model
+        ckpt = self.setup_model(use_scores=self.use_scores, use_km=self.use_km, use_km_scores=self.use_km_scores)
         if self.resume and ckpt:
             init_seeds(self.args.seed + 2 + RANK + ckpt.get("epoch", -1), deterministic=self.args.deterministic)
         self.model = self.model.to(self.device)

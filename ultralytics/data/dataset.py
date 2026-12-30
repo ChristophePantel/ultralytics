@@ -232,7 +232,7 @@ class YOLODataset(BaseDataset):
             (tuple): (verify function, zipped argument iterable) for ThreadPool.imap.
         """
         nkpt, ndim = self.data.get("kpt_shape", (0, 0))
-        # DONE [CP/IRIT]: configuration parameter transmission.
+        # COMMENT [CP/IRIT]: configuration parameter transmission.
         zipped = zip(
             self.im_files,
             self.label_files,
@@ -330,6 +330,11 @@ class YOLODataset(BaseDataset):
             cache, exists = load_dataset_cache_file(cache_path), True  # attempt to load a *.cache file
             assert cache["version"] == DATASET_CACHE_VERSION  # matches current version
             assert cache["hash"] == cache_hash  # identical hash
+            # COMMENT (CP/IRIT): Cache contains the scores when required. Needed for variants.
+            if self.use_scores:
+                assert ("scores" in cache["labels"][0])
+            else:
+                assert not ("scores" in cache["labels"][0])
         except Exception:  # missing, stale, or unreadable (e.g. truncated) cache
             cache, exists = self.cache_labels(cache_path), False  # run cache ops
         return cache, exists

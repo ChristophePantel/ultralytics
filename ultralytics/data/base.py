@@ -218,7 +218,7 @@ class BaseDataset(Dataset):
         elif self.cache == "disk" and self.check_cache_disk():
             self.cache_images()
 
-        # DONE [CP/IRIT]: transfer configuration parameters as dataset.
+        # COMMENT [CP/IRIT]: transfer configuration parameters as dataset.
         # Transforms
         self.transforms = self.build_transforms(hyp=copy(hyp), dataset=self)  # subclasses zero unsupported keys, never the caller's
 

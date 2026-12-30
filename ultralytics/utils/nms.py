@@ -147,38 +147,41 @@ def non_max_suppression(
     is_cuda = prediction.is_cuda
     if is_cuda and not multi_label:  # single-pass CUDA max avoids transpose and a second reduction
         # COMMENT (CP/IRIT): Maximum of scores over confidence threshold. It only makes sense for a single class prediction
+        # ORIGINAL (CP/IRIT): scores, cls_idx = prediction[:, 4:mi].max(1)
+        max_pred_scores, cls_idx = pred_scores[:, 4:mi].max(1)
         # COMMENT (CP/IRIT): (scores > conf_thres): anchor point candidates: maximum confidence is over threshold
-        scores, cls_idx = prediction[:, 4:mi].max(1)
         # COMMENT (CP/IRIT): b is image index in batch, a is anchor point index (object prediction) in image
-        b, a = (scores > conf_thres).nonzero(as_tuple=True)
+        b, a = (max_pred_scores > conf_thres).nonzero(as_tuple=True)
         # DEBUG (CP/IRIT): Allow to set breakpoints
         if b.shape[0] > 0:
             pass
-        box, conf, j = prediction[b, :4, a], scores[b, a], cls_idx[b, a]
+        # ORIGINAL (CP/IRIT): box, conf, j = prediction[b, :4, a], scores[b, a], cls_idx[b, a]
+        box, conf, j = pred_scores[b, :4, a], max_pred_scores[b, a], cls_idx[b, a]
         mask = prediction[b, mi:, a] if extra else None
     else:  # vectorized amax on CPU/MPS avoids scanning argmax indices over rejected anchors
         # COMMENT (CP/IRIT): b is image index in batch, a is anchor point index (object prediction) in image
-        b, a = (prediction[:, 4:mi].amax(1) > conf_thres).nonzero(as_tuple=True)
+        # ORIGINAL (CP/IRIT): b, a = (prediction[:, 4:mi].amax(1) > conf_thres).nonzero(as_tuple=True)
+        b, a = (pred_scores.amax(1) > conf_thres).nonzero(as_tuple=True)
         # DEBUG (CP/IRIT): Allow to set breakpoints
         if b.shape[0] > 0:
             pass
         # COMMENT (CP/IRIT): extract prediction components (box coordinates, class/box confidence scores, variant scores, additional data
         if use_km_scores:
-            box, conf_scores, km_scores, mask = prediction.transpose(-1, -2)[b, a].split((4, nc, nc, extra), 1)
+            box, cls, km_scores, mask = prediction.transpose(-1, -2)[b, a].split((4, nc, nc, extra), 1)
         else:
-            box, conf_scores, mask = prediction.transpose(-1, -2)[b, a].split((4, nc, extra), 1)
+            box, cls, mask = prediction.transpose(-1, -2)[b, a].split((4, nc, extra), 1)
         if multi_label:
             # COMMENT (CP/IRIT): candidate selection based only on box/class confidence, i is row (candidate index), j is column (class number)
             # TODO (CP/IRIT): use KM scores to select variant
-            i, j = torch.where(conf_scores > conf_thres)
+            i, j = torch.where(cls > conf_thres)
             # COMMENT (CP/IRIT): extract prediction components from selected candidates (box coordinates, class/box confidence value, additional data
             if use_scores:
                 if use_km_scores:
-                    box, conf, scores, mask, b, a = box[i], conf_scores[i, j], conf_scores[i,:], km_scores[i,:], mask[i], b[i], a[i]
+                    box, conf, scores, mask, b, a = box[i], cls[i, j], cls[i,:], km_scores[i,:], mask[i], b[i], a[i]
                 else:
-                    box, conf, scores, mask, b, a = box[i], conf_scores[i, j], conf_scores[i,:], mask[i], b[i], a[i]
+                    box, conf, scores, mask, b, a = box[i], cls[i, j], cls[i,:], mask[i], b[i], a[i]
             else:
-                box, conf, mask, b, a = box[i], conf_scores[i, j], mask[i], b[i], a[i]
+                box, conf, mask, b, a = box[i], cls[i, j], mask[i], b[i], a[i]
         else:  # older torch cannot reduce an empty tensor
             conf, j = conf_scores.max(1) if len(conf_scores) else (conf_scores[:, 0], conf_scores[:, 0].long())
     boxes_xy = box if rotated else xywh2xyxy(box)
@@ -223,8 +226,8 @@ def non_max_suppression(
         output_size += nc # All confidence scores
         if use_km:
             output_size += 1 # Variant label
-        if use_km_scores:
-            output_size += nc # All variant scores
+            if use_km_scores:
+                output_size += nc # All variant scores
 
     output, keepi = [det.new_empty((0, output_size), device=prediction.device)] * bs, [a.new_empty(0, dtype=torch.long, device=prediction.device)] * bs
 
