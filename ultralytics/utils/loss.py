@@ -687,7 +687,7 @@ class v8DetectionLoss:
 
         dtype = pred_scores.dtype
         batch_size = pred_scores.shape[0]
-        # image size (h,w)
+        # COMMENT (CP/IRIT): image size (h,w)
         imgsz = torch.tensor(preds["feats"][0].shape[2:], device=self.device, dtype=dtype) * self.stride[0]
 
         # Targets
@@ -746,16 +746,15 @@ class v8DetectionLoss:
             target_km_scores_sum = max(target_km_scores.sum(), 1)
             km_bce_loss = self.bce(pred_km_scores, target_km_scores.to(dtype))
             loss[score_index] = km_bce_loss.sum() / target_km_scores_sum  # BCE
-        
-        # (CP/IRIT): Adding knowledge model loss to the usual class loss
-        if self.use_km_losses:
-            # KM loss takes as inputs probability that an object is an instance of a class to enforce the consistency w.r.t. the knowledge model.
-            # Should be 0 when there is no object and 1 when there is an object of a given class.
-            # But scores express confidence that there is an object (a bounding box) of a given class. 
-            # If an object is expected to be present, its main class score should be scaled to 1 and the other scores should be consistent.
-            # If no object are expected, no constraints should be enforced
-            km_loss = self.km_loss(pred_km_scores.sigmoid(), target_km_scores)
-            loss[km_index] = km_loss
+            # (CP/IRIT): Adding knowledge model loss to the usual class loss
+            if self.use_km_losses:
+                # KM loss takes as inputs probability that an object is an instance of a class to enforce the consistency w.r.t. the knowledge model.
+                # Should be 0 when there is no object and 1 when there is an object of a given class.
+                # But scores express confidence that there is an object (a bounding box) of a given class. 
+                # If an object is expected to be present, its main class score should be scaled to 1 and the other scores should be consistent.
+                # If no object are expected, no constraints should be enforced
+                km_loss = self.km_loss(pred_km_scores.sigmoid(), target_km_scores)
+                loss[km_index] = km_loss
 
         # Bbox loss: zero on an empty foreground, and pred_distri stays in the graph either way
         # TODO (CP/IRIT): Is the loss computed for gt_labels ?
@@ -775,8 +774,8 @@ class v8DetectionLoss:
         loss[cls_index].mul_(self.hyp.cls)  # cls gain
         if self.use_km_scores:
             loss[score_index].mul_(self.hyp.cls)  # cls gain for score
-        if self.use_km_losses:
-            loss[km_index]._mul(self.hyp.km)  # km gain
+            if self.use_km_losses:
+                loss[km_index]._mul(self.hyp.km)  # km gain
         loss[dfl_index].mul_(self.hyp.dfl)  # dfl gain
         
         detached_loss = loss.detach()
