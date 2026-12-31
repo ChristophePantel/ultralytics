@@ -133,10 +133,10 @@ def non_max_suppression(
     # TODO (CP/IRIT): Confidence is more complex when using knowledge models. A confidence should be computed for class variants (BCE with scores).
     # requires to have access to the class variants and not only the predictions
     if use_km_scores:
-        pred_scores = prediction[:, 4:mk] # extract the score for each raw class
-        pred_km_scores = prediction[:, mk:mi]
+        pred_scores = prediction[:, 4:mk] # extract the class/bounding box confidence score for each raw class
+        pred_km_scores = prediction[:, mk:mi] # extract the class score for each raw class
     else:
-        pred_scores = prediction[:, 4:mi] # extract the score for each raw class
+        pred_scores = prediction[:, 4:mi] # extract the class/bounding box confidence score for each raw class
 
     # Settings
     # min_wh = 2  # (pixels) minimum box width and height
@@ -146,9 +146,10 @@ def non_max_suppression(
     # Gather the candidates of every image at once: one device sync per batch instead of one or two per image
     is_cuda = prediction.is_cuda
     if is_cuda and not multi_label:  # single-pass CUDA max avoids transpose and a second reduction
+        # COMMENT (CP/IRIT): Selection process: select maximum class/bounding box confidence for each anchor points in image and keep the one above threshold.
         # COMMENT (CP/IRIT): Maximum of scores over confidence threshold. It only makes sense for a single class prediction
         # ORIGINAL (CP/IRIT): scores, cls_idx = prediction[:, 4:mi].max(1)
-        max_pred_scores, cls_idx = pred_scores[:, 4:mi].max(1)
+        max_pred_scores, cls_idx = pred_scores.max(1)
         # COMMENT (CP/IRIT): (scores > conf_thres): anchor point candidates: maximum confidence is over threshold
         # COMMENT (CP/IRIT): b is image index in batch, a is anchor point index (object prediction) in image
         b, a = (max_pred_scores > conf_thres).nonzero(as_tuple=True)
@@ -159,6 +160,7 @@ def non_max_suppression(
         box, conf, j = pred_scores[b, :4, a], max_pred_scores[b, a], cls_idx[b, a]
         mask = prediction[b, mi:, a] if extra else None
     else:  # vectorized amax on CPU/MPS avoids scanning argmax indices over rejected anchors
+        # COMMENT (CP/IRIT): Selection process: select maximum class/bounding box confidence for each anchor points in image and keep the one above threshold.
         # COMMENT (CP/IRIT): b is image index in batch, a is anchor point index (object prediction) in image
         # ORIGINAL (CP/IRIT): b, a = (prediction[:, 4:mi].amax(1) > conf_thres).nonzero(as_tuple=True)
         b, a = (pred_scores.amax(1) > conf_thres).nonzero(as_tuple=True)

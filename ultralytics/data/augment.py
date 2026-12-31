@@ -154,7 +154,7 @@ class Compose:
     """
 
     # DONE (IRIT/CP): Pass configuration parameters as dataset.
-    def __init__(self, transforms, dataset=None):
+    def __init__(self, transforms, dataset = None):
         """Initialize the Compose object with a list of transforms.
 
         Args:

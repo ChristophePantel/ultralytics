@@ -115,7 +115,7 @@ class YOLODataset(BaseDataset):
         Raises:
             ValueError: If task is 'pose' and data['kpt_shape'] is missing or invalid.
         """
-        # (CP/IRIT) start: Add knowledge models configuration parameters
+        # COMMENT (CP/IRIT) start: Add knowledge models configuration parameters
         self.use_scores = kwargs["hyp"].get("use_scores",False)
         self.use_km = self.use_scores and kwargs["hyp"].get("use_km",False)
         self.use_km_scores = self.use_km and kwargs["hyp"].get("use_km_scores",False)
@@ -126,7 +126,7 @@ class YOLODataset(BaseDataset):
         self.use_km_losses = self.use_km and kwargs["hyp"].get("use_km_losses",False)
         self.use_refinement = self.use_km_losses and kwargs["hyp"].get("use_refinement",False)
         self.use_composition = self.use_km_losses and kwargs["hyp"].get("use_composition",False)
-        # (CP/IRIT) end: Add knowledge models configuration parameters
+        # COMMENT (CP/IRIT) end: Add knowledge models configuration parameters
         self.use_segments = task == "segment"
         self.use_keypoints = task == "pose"
         self.use_obb = task == "obb"
@@ -233,6 +233,7 @@ class YOLODataset(BaseDataset):
         """
         nkpt, ndim = self.data.get("kpt_shape", (0, 0))
         # COMMENT [CP/IRIT]: configuration parameter transmission.
+        # TODO (CP/IRIT): build the zip parameters according to configuration parameters.
         zipped = zip(
             self.im_files,
             self.label_files,
@@ -330,7 +331,7 @@ class YOLODataset(BaseDataset):
             cache, exists = load_dataset_cache_file(cache_path), True  # attempt to load a *.cache file
             assert cache["version"] == DATASET_CACHE_VERSION  # matches current version
             assert cache["hash"] == cache_hash  # identical hash
-            # COMMENT (CP/IRIT): Cache contains the scores when required. Needed for variants.
+            # COMMENT (CP/IRIT): Invalidate the cache when it contains / does not contain scores when needed / not needed. Related to variants.
             if self.use_scores:
                 assert ("scores" in cache["labels"][0])
             else:
@@ -377,6 +378,7 @@ class YOLODataset(BaseDataset):
 
         Args:
             hyp (IterableSimpleNamespace): Hyperparameters for transforms.
+            # COMMENT [CP/IRIT]: Transmit configuration parameters as dataset.
 
         Returns:
             (Compose): Composed transforms.
@@ -391,7 +393,7 @@ class YOLODataset(BaseDataset):
             if self.format_class is SemanticFormat:  # masks rasterize from self.labels; only these read polygons
                 self.use_segments = bool(hyp.copy_paste or hyp.cutmix or getattr(hyp, "augmentations", None))
         else:
-            transforms = Compose([LetterBox(new_shape=self.imgsz, scaleup=False, dataset=dataset)], dataset=dataset)
+            transforms = Compose([LetterBox(new_shape=self.imgsz, scaleup=False, dataset=dataset)], dataset=dataset) # COMMENT [CP/IRIT]: Transmit configuration parameters as dataset.
         transforms.append(
             self.format_class(
                 bbox_format="xywh",
@@ -403,7 +405,7 @@ class YOLODataset(BaseDataset):
                 mask_ratio=hyp.mask_ratio,
                 mask_overlap=hyp.overlap_mask and self.augment,  # validation scores each object's full mask
                 bgr=hyp.bgr if self.augment else 0.0,  # only affect training.
-                dataset=dataset # DONE [CP/IRIT]: Transmit configuration parameters as dataset.
+                dataset=dataset # COMMENT [CP/IRIT]: Transmit configuration parameters as dataset.
             )
         )
         return transforms
@@ -447,7 +449,7 @@ class YOLODataset(BaseDataset):
         hyp.copy_paste = 0.0
         hyp.mixup = 0.0
         hyp.cutmix = 0.0
-        self.transforms = self.build_transforms(hyp, self) # DONE [CP/IRIT]: Add dataset parameter required to access configuration parameters
+        self.transforms = self.build_transforms(hyp, self) # COMMENT [CP/IRIT]: Add dataset parameter required to access configuration parameters
 
     def update_labels_info(self, label: dict) -> dict:
         """Update label format for different tasks.
@@ -521,7 +523,7 @@ class YOLODataset(BaseDataset):
                 value = torch.stack(value, 0)
             elif k == "visuals":
                 value = torch.nn.utils.rnn.pad_sequence(value, batch_first=True)
-            if k in {"masks", "keypoints", "bboxes", "cls", "variant", "scores", "segments", "obb"}: # (CP/IRIT) Add knowledge model scores
+            if k in {"masks", "keypoints", "bboxes", "cls", "variant", "scores", "segments", "obb"}: # COMMENT (CP/IRIT) Add knowledge model scores
                 value = torch.cat(value, 0)
             new_batch[k] = value
         if "batch_idx" in new_batch:

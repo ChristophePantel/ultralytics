@@ -93,7 +93,7 @@ class Model(torch.nn.Module):
         model: str | Path | Model = "yolo26n.pt",
         task: str | None = None,
         verbose: bool = False,
-        **kwargs, # (CP/IRIT): Add open configuration parameters
+        **kwargs, # COMMENT (CP/IRIT): Add open configuration parameters
     ) -> None:
         """Initialize a new instance of the YOLO model class.
 
@@ -128,7 +128,7 @@ class Model(torch.nn.Module):
         self.model_name = None  # model name
         model = str(model).strip()
         
-        # (CP/IRIT) start: Add knowledge models configuration parameters
+        # COMMENT (CP/IRIT) start: Add knowledge models configuration parameters
         self.use_scores = kwargs.get("use_scores",False)
         self.use_km = self.use_scores and kwargs.get("use_km",False)
         self.use_km_scores = self.use_km and kwargs.get("use_km_scores",False)
@@ -147,9 +147,9 @@ class Model(torch.nn.Module):
         # Load or create new YOLO model
         __import__("os").environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"  # to avoid deterministic warnings
         if str(model).lower().endswith((".yaml", ".yml")):
-            self._new(model, task=task, verbose=verbose, **kwargs) # (CP/IRIT): Add open configuration parameters
+            self._new(model, task=task, verbose=verbose, **kwargs) # COMMENT (CP/IRIT): Add open configuration parameters
         else:
-            self._load(model, task=task, **kwargs) # (CP/IRIT): Add open configuration parameters
+            self._load(model, task=task, **kwargs) # COMMENT (CP/IRIT): Add open configuration parameters
 
         # Delete super().training for accessing self.model.training
         del self.training
@@ -208,7 +208,7 @@ class Model(torch.nn.Module):
         url = urlsplit(model)
         return bool(url.netloc and url.path) and url.scheme in {"http", "grpc"}
 
-    def _new(self, cfg: str, task: str | None = None, verbose: bool = False, **kwargs : dict) -> None: # (CP/IRIT): Add open configuration parameters
+    def _new(self, cfg: str, task: str | None = None, verbose: bool = False, **kwargs : dict) -> None: # COMMENT (CP/IRIT): Add open configuration parameters
         """Initialize a new model and infer the task type from model definitions.
 
         Creates a new model instance based on the provided configuration file. Loads the model configuration, infers the
@@ -237,7 +237,7 @@ class Model(torch.nn.Module):
                     cfg_dict["use_km_scores"] = kwargs["use_km_scores"]
         self.cfg = cfg
         self.task = task or guess_model_task(cfg_dict)
-        self.model = self._smart_load("model")(cfg_dict, verbose=verbose and RANK == -1, **kwargs)  # build model # (CP/IRIT): Add open configuration parameters
+        self.model = self._smart_load("model")(cfg_dict, verbose=verbose and RANK == -1, **kwargs)  # build model # COMMENT (CP/IRIT): Add open configuration parameters
         self.overrides["model"] = self.cfg
         self.overrides["task"] = self.task
 
@@ -246,7 +246,7 @@ class Model(torch.nn.Module):
         self.model.task = self.task
         self.model_name = cfg
 
-    def _load(self, weights: str, task: str | None = None, **kwargs : dict) -> None: # (CP/IRIT): Add open configuration parameters
+    def _load(self, weights: str, task: str | None = None, **kwargs : dict) -> None: # COMMENT (CP/IRIT): Add open configuration parameters
         """Load a model from a checkpoint file or initialize it from a weights file.
 
         This method handles loading models from either .pt checkpoint files or other weight file formats. It sets up the
@@ -675,7 +675,7 @@ class Model(torch.nn.Module):
             >>> print(results.box.map)  # Print mAP50-95
         """
         custom = {"rect": True}  # method defaults
-        # (CP/IRIT): Inherit the args from the model being validated.
+        # COMMENT (CP/IRIT): Inherit the args from the model being validated.
         if kwargs.get("data") is None:
             kwargs["data"] = self._val_data()
         args = {**self.model.args, **self.overrides, **custom, **kwargs, "mode": "val"}  # highest priority args on the right

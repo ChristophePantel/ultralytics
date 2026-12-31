@@ -417,7 +417,7 @@ class BaseValidator:
 
     # TODO (CP/IRIT): Adapt to use knowledge model.
     def match_predictions(
-        self, pred_classes: torch.Tensor, true_classes: torch.Tensor, iou: torch.Tensor, bce: torch.Tensor = None, use_scipy: bool = False, compatibility_threshold :int = 0, compatibility_matrix = None
+        self, pred_classes: torch.Tensor, true_classes: torch.Tensor, iou: torch.Tensor, use_scipy: bool = False, compatibility_threshold :int = 0, compatibility_matrix = None
     ) -> torch.Tensor:
         """Match predictions to ground truth objects using IoU.
 
@@ -426,12 +426,11 @@ class BaseValidator:
             true_classes (torch.Tensor): Target class indices of shape (M,).
             iou (torch.Tensor): An MxN tensor containing the pairwise IoU values for ground truth (rows) and predictions
                 (columns).
-            bce (torch.Tensor): An NxM tensor containing  the pairwise bce values for predictions and ground truth.
             use_scipy (bool, optional): Whether to use Hungarian one-to-one matching (more precise).
 
         Returns:
             (torch.Tensor): Boolean correct tensor of shape (N, T) for T IoU thresholds (10 by default).
-            DONE (CP/IRIT): Indicates if the prediction is correct (both the class and the bounding box) for a given IoU thresholds
+            COMMENT (CP/IRIT): Indicates if the prediction is correct (both the class and the bounding box) for given IoU thresholds
         """
         # LxD matrix where L - labels (rows), D - detections (columns)
         iou = (iou.to(pred_classes.device) * (true_classes[:, None] == pred_classes)).cpu().numpy()
@@ -468,7 +467,7 @@ class BaseValidator:
         for callback in self.callbacks.get(event, []):
             callback(self)
 
-    def get_dataloader(self, dataset_path, batch_size, model=None): # (CP/IRIT): Add model parameter
+    def get_dataloader(self, dataset_path, batch_size, model=None): # COMMENT (CP/IRIT): Add model parameter
         """Get data loader from dataset path and batch size."""
         raise NotImplementedError("get_dataloader function not implemented for this validator")
 

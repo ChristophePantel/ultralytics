@@ -443,7 +443,8 @@ def verify_image_mask(args: tuple) -> tuple:
         msg = f"{prefix}{im_file}: ignoring corrupt image/mask: {e}"
     return None, None, None, None, nm, nf, nc, msg
 
-# TODO (CP/IRIT): Load multiple class scores (needed for hierarchical knowledge model integration.
+
+# COMMENT (CP/IRIT): Load multiple class scores (needed for hierarchical knowledge model integration.
 # Simplest is to create the scores here to avoid irregular data (number of positive classes is different for each element.
 # Or to exchange sequences of classes
 # Should separate classes and boxes as segments and keypoints are already separated.
@@ -460,7 +461,8 @@ def verify_image_label(args: tuple) -> tuple | list:
             nkpt, 3) array or None, nm, nf, ne, and nc are missing, found, empty, and corrupt counts, and msg is a log
             message. For corrupt samples, a list with the first five items set to None is returned.
     """
-    # (CP/IRIT): Add YOLO-KM control parameter for KM ground truth data loading
+    # COMMENT (CP/IRIT): Add YOLO-KM control parameter for KM ground truth data loading
+    # TODO (CP/IRIT): Handle the YOLO-KM configuration parameters based on number of parameters.
     im_file, lb_file, prefix, keypoint, num_cls, nkpt, ndim, single_cls, use_scores, use_km, use_km_scores = args
 
     # Number (missing, found, empty, corrupt), message, segments, keypoints
@@ -563,7 +565,7 @@ def verify_image_label(args: tuple) -> tuple | list:
             results = *results, scores
             if use_km:
                 results = *results, variant
-                # return im_file, lb, shape, segments, keypoints, nm, nf, ne, nc, msg, scores, variant
+                # ORIGINAL (CP/IRIT): return im_file, lb, shape, segments, keypoints, nm, nf, ne, nc, msg, scores, variant
         return results
     except Exception as e:
         nc = 1

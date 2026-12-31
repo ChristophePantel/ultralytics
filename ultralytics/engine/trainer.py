@@ -399,7 +399,7 @@ class BaseTrainer:
             if isinstance(self.args.freeze, int)
             else []
         )
-        # DONE (CP/IRIT): Freeze additional specific parameters
+        # COMMENT (CP/IRIT): Freeze additional specific parameters. Required for transfer learning.
         freeze_parameters = self.args.freeze_parameters if isinstance(self.args.freeze_parameters, list) else []
         always_freeze_names = [".dfl"]  # always freeze these layers
         freeze_layer_names = [f"model.{x}." for x in freeze_list] + freeze_parameters + always_freeze_names
@@ -680,10 +680,6 @@ class BaseTrainer:
             self.run_callbacks("on_train_epoch_end")
             if RANK in {-1, 0}:
                 self.ema.update_attr(self.model, include=["yaml", "nc", "args", "names", "stride", "class_weights"])
-            
-            # To set breakpoints
-            if epoch > 176:
-                pass
 
             # Validation
             if RANK != -1:  # an external stop (e.g. platform cancellation) is set on rank 0 only
@@ -904,7 +900,7 @@ class BaseTrainer:
             data["nc"] = 1
         return data
 
-    def setup_model(self, **kwargs): # (CP/IRIT): Manage architecture adaptation for Knowledge Model
+    def setup_model(self, **kwargs): # COMMENT (CP/IRIT): Manage architecture adaptation for Knowledge Model
         """Load, create, or download model for any task.
 
         Returns:
@@ -976,7 +972,7 @@ class BaseTrainer:
             self.test_loader, save_dir=self.save_dir, args=copy(self.args), _callbacks=self.callbacks
         )
 
-    # DONE (CP/IRIT): transmit configuration parameters as model.
+    # COMMENT (CP/IRIT): transmit configuration parameters as model.
     def get_dataloader(self, dataset_path, batch_size=16, rank=0, mode="train", model=None):
         """Raise NotImplementedError (must return a `torch.utils.data.DataLoader` in subclasses)."""
         raise NotImplementedError("get_dataloader function not implemented in trainer")

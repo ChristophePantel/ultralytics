@@ -191,7 +191,6 @@ class DetectionValidator(BaseValidator):
             # class_variants, variant_to_class = km.variants(class_codes,inverted_full_composition)
             # generalized_class_variants = km.generalize(class_codes,class_variants,self.refinement)
             self.class_variants = km.encode_variants(self.nc, self.variants)
-        # self.no_detection = []
 
         self.names = {0: "item"} if self.args.single_cls and self.nc > 1 else model.names
         self.end2end = getattr(model, "end2end", False)

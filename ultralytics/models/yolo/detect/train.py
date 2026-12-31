@@ -74,7 +74,7 @@ class DetectionTrainer(BaseTrainer):
             batch_size (int): Number of images per batch.
             rank (int): Process rank for distributed training.
             mode (str): 'train' for training dataloader, 'val' for validation dataloader.
-            model (???): model trained by the dataset
+            (CP/IRIT) model (???): model trained by the dataset to transmit configuration
 
         Returns:
             (DataLoader): PyTorch dataloader object.
@@ -136,7 +136,7 @@ class DetectionTrainer(BaseTrainer):
         self.model.colors = self.data.get("colors")  # attach optional class colors to model
         self.model.args = self.args  # attach hyperparameters to model
 
-        # TODO (CP/IRIT): add the knowledge model relations
+        # COMMENT (CP/IRIT): add the knowledge model relations
         self.model.refinement = self.data.get("refinement",{})
         self.model.composition = self.data.get("composition",{})
         self.model.variants = self.data.get("variants",{})
@@ -156,7 +156,7 @@ class DetectionTrainer(BaseTrainer):
         classes = np.concatenate([lb["cls"].flatten() for lb in labels.values()], 0)
         return np.bincount(classes.astype(int), minlength=self.data["nc"]).astype(np.float32)
 
-    def get_model(self, cfg: str | dict | None = None, weights: torch.nn.Module | None = None, verbose: bool = True, **kwargs): # (CP/IRIT): Manage architecture adaptation for Knowledge Model
+    def get_model(self, cfg: str | dict | None = None, weights: torch.nn.Module | None = None, verbose: bool = True, **kwargs): # COMMENT (CP/IRIT): Manage architecture adaptation for Knowledge Model
         """Return a YOLO model of `self.model_cls` initialized with `cfg` and optional `weights`.
 
         Args:
@@ -167,9 +167,8 @@ class DetectionTrainer(BaseTrainer):
         Returns:
             (torch.nn.Module): Initialized YOLO model.
         """
-         # COMMENT (CP/IRIT): Manage architecture adaptation for Knowledge Model
         model = self.set_model_names_for_load(
-            self.model_cls(cfg, nc=self.data["nc"], ch=self.data.get("channels", 3), verbose=verbose and RANK == -1, **kwargs)
+            self.model_cls(cfg, nc=self.data["nc"], ch=self.data.get("channels", 3), verbose=verbose and RANK == -1, **kwargs) # COMMENT (CP/IRIT): Manage architecture adaptation for Knowledge Model
         )
         if weights:
             model.load(weights)
