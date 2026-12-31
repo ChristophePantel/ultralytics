@@ -672,9 +672,6 @@ class BaseTrainer:
             if self._oom_retries and not self.stop:
                 continue  # OOM recovery broke the for loop, restart with reduced batch size
 
-            if hasattr(unwrap_model(self.model).criterion, "update"):
-                unwrap_model(self.model).criterion.update()
-
             self.lr = {f"lr/pg{ir}": x["lr"] for ir, x in enumerate(self.optimizer.param_groups)}  # for loggers
 
             self.run_callbacks("on_train_epoch_end")
@@ -698,6 +695,9 @@ class BaseTrainer:
                 continue
 
             self.nan_recovery_attempts = 0
+            if hasattr(unwrap_model(self.model).criterion, "update"):
+                unwrap_model(self.model).criterion.update()  # once per completed epoch, not per recovered attempt
+
             if RANK in {-1, 0}:
                 self.save_metrics(metrics={**self.label_loss_items(self.tloss), **self.metrics, **self.lr})
                 self.stop |= self.stopper(epoch + 1, self.fitness) or final_epoch
@@ -1361,6 +1361,7 @@ class MultiTrainer:
 
     def train(self):
         """Fine-tune the base model on each dataset in series and return a {dataset: metrics} mapping."""
+        from tempfile import TemporaryDirectory
         from types import SimpleNamespace
 
         from ultralytics.utils.patches import torch_load, torch_save
@@ -1375,12 +1376,12 @@ class MultiTrainer:
         )
         self.save_dir = get_save_dir(sweep, name="multitrain", mkdir=True)
         sweep.project = str(self.save_dir)  # nest per-dataset runs inside the sweep directory
-        model_name = Path(str(self.args.get("model") or "multitrain_base")).stem
-        base_model = self.save_dir / f"{model_name}.pt" if self.trainer is None else None
-        if base_model:
-            model = deepcopy(self.model).half()
-            torch_save({"model": model, "train_args": getattr(self.model, "args", {})}, base_model)
-        try:
+        with TemporaryDirectory(dir=self.save_dir) if self.trainer is None else nullcontext() as tmp:
+            if tmp:
+                model_name = Path(str(self.args.get("model") or "multitrain_base")).stem
+                base_model = Path(tmp) / f"{model_name}.pt"
+                model = deepcopy(self.model).half()
+                torch_save({"model": model, "train_args": getattr(self.model, "args", {})}, base_model)
             for i, data in enumerate(datasets):
                 LOGGER.info(
                     f"\n{colorstr('blue', 'bold', f'MultiTrainer {i + 1}/{len(datasets)}:')} fine-tuning on {data}"
@@ -1431,9 +1432,6 @@ class MultiTrainer:
                 except Exception as e:  # one bad dataset should not abort the whole sweep
                     LOGGER.error(f"MultiTrainer: fine-tuning on {data} failed, skipping: {e}")
                     self.metrics[run_name] = None
-        finally:
-            if base_model:
-                base_model.unlink(missing_ok=True)
         if RANK in {-1, 0} and self.trainers:
             self.save_dir.mkdir(parents=True, exist_ok=True)
             self.save_results()  # JSON of per-dataset + mean metrics for programmatic post-processing
