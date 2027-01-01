@@ -626,9 +626,13 @@ class v8DetectionLoss:
         offsets = offsets.cumsum(0)
         within_idx = torch.arange(nl, device=self.device) - offsets[batch_idx]
         out[batch_idx, within_idx] = targets[:, 1:]
-        out[..., 1:5].mul_(scale_tensor)
+        # TODO (CP/IRIT): Should be the last 4 ones 
+        # ORIGINAL (CP/IRIT)à out[..., 1:5].mul_(scale_tensor)
+        out[..., -4:].mul_(scale_tensor)
         if xyxy:
-            out[..., 1:5] = xywh2xyxy(out[..., 1:5])
+            # TODO (CP/IRIT): Should be the last 4 ones
+            # out[..., 1:5] = xywh2xyxy(out[..., 1:5])
+            out[..., -4:] = xywh2xyxy(out[..., -4:])
         return out
 
     def bbox_decode(self, anchor_points: torch.Tensor, pred_dist: torch.Tensor) -> torch.Tensor:

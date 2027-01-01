@@ -130,6 +130,7 @@ class TaskAlignedAssigner(nn.Module):
         self.anc_strides = anc_strides
         # if there are no boxes, return O for all 
         if self.n_max_boxes == 0:
+            # COMMENT (CP/IRIT): labels, boxes, scores, masks, indexes
             return (
                 torch.full_like(pd_scores[..., 0], self.num_classes),
                 torch.zeros_like(pd_bboxes),
